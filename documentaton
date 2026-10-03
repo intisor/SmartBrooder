@@ -1,0 +1,488 @@
+# BUILD NIGERIA — SMART BROODER
+
+### 1. Problem
+
+Small-scale poultry farmers often have to manually monitor their brooder and adjust the heat source based mainly on temperature. Poor brooding conditions can occur when the brooder is too hot, too cold, unevenly heated, or when the heating system fails without the farmer noticing.
+
+Temperature alone also does not necessarily tell us how the chicks are responding to the environment.
+
+The project aims to develop a brooder that can **monitor environmental conditions, observe indirect indicators of chick comfort, automatically control heating, and detect faults.**
+
+---
+
+### 2. Target Users
+
+* Small-scale poultry farmers
+* Backyard poultry farmers
+* Beginner poultry farmers
+* Medium-scale farmers
+* Poultry attendants/caretakers
+* Farmers who cannot continuously monitor their brooder
+
+The design should particularly consider farmers who need something **simple, affordable, and easy to operate**.
+
+---
+
+### 3. Current Solution / Problems with Existing Brooders
+
+Common brooding methods include:
+
+* Heat lamps
+* Electric heaters
+* Brooder plates
+* Gas/kerosene heating systems
+* Manual thermometers
+* Basic thermostats
+
+Some limitations are:
+
+* Temperature adjustment may be manual.
+* Farmers may not notice overheating or underheating quickly.
+* A thermometer measures the environment but not the chicks' response.
+* Heat may not be evenly distributed.
+* Heater failure may go unnoticed.
+* Farmers may not always know the appropriate temperature for each stage of chick development.
+* Continuous monitoring is difficult.
+
+---
+
+### 4. Proposed Solution
+
+A **smart brooder system that combines environmental monitoring, chick-distribution sensing, automatic heat control, and fault detection.**
+
+The farmer provides basic information such as:
+
+* Chick age
+* Number of chicks
+
+The system then determines the appropriate temperature range and continuously monitors the brooder.
+
+It uses:
+
+**Environmental conditions + chick distribution/behaviour indicators + heater status**
+
+to decide whether heating should be maintained, increased, reduced, or whether the farmer should be alerted.
+
+The basic concept is:
+
+> **Don't only measure the temperature; also monitor how the chicks are responding to the environment.**
+
+---
+
+### 5. Inputs
+
+#### Farmer inputs
+
+* Chick age
+* Number of chicks
+
+#### Sensor inputs
+
+* Temperature
+* Humidity
+* Chick distribution/position
+* Heater electrical activity
+
+---
+
+### 6. Sensors
+
+#### Core sensors
+
+| Sensor                     | Purpose                                                  |
+| -------------------------- | -------------------------------------------------------- |
+| Temperature sensor         | Measures brooder temperature                             |
+| Humidity sensor            | Measures relative humidity                               |
+| Chick-distribution sensors | Detect where chicks are concentrating within the brooder |
+| Current/electrical sensor  | Determines whether the heater is actually drawing power  |
+
+#### Chick-distribution sensing
+
+Instead of using an expensive camera, the brooder can be divided into **zones**.
+
+For example:
+
+```text
+┌─────────────────────────────┐
+│                             │
+│       HEAT ZONE             │
+│       Zone A                │
+│                             │
+│─────────────────────────────│
+│                             │
+│       COOLER ZONE           │
+│       Zone B                │
+│                             │
+└─────────────────────────────┘
+```
+
+Sensors can help determine whether the chicks are:
+
+* Concentrating heavily around the heat source
+* Moving away from the heat source
+* Distributed relatively evenly
+
+This can provide an indirect indication of comfort.
+
+#### Alternative: Camera
+
+A **camera + computer vision** approach is another possible implementation.
+
+It could potentially identify:
+
+* Chick distribution
+* Huddling
+* Spreading
+* Movement/activity
+
+However, this is currently an **alternative rather than the preferred approach** because of:
+
+* Higher cost
+* Additional processing requirements
+* Higher power requirements
+* Greater software complexity
+* Potential difficulty making it affordable for the target user
+
+The team can compare both approaches before making the final hardware decision.
+
+---
+
+### 7. Decision Logic
+
+The system operates as a continuous feedback loop:
+
+```text
+START
+  ↓
+Enter chick age + number
+  ↓
+Determine appropriate temperature range
+  ↓
+Read sensors
+  ↓
+Check temperature
+  ↓
+Check chick distribution
+  ↓
+Check heater status
+  ↓
+Evaluate condition
+  ↓
+ ┌──────────────┬───────────────┬───────────────┐
+ │              │               │
+TOO COLD     COMFORTABLE      TOO HOT
+ │              │               │
+ ↓              ↓               ↓
+Increase       Maintain        Reduce
+heat           heat            heat
+ │              │               │
+ └──────────────┴───────────────┘
+                 ↓
+          Check for faults
+                 ↓
+            Alert if needed
+                 ↓
+             Repeat
+```
+
+The system should not immediately react to every single unusual reading. It should ideally confirm abnormal conditions over a short period to reduce **false alarms and unnecessary heater switching**.
+
+---
+
+### 8. Actuators
+
+* Heating element / heat lamp / brooder plate
+* Relay or appropriate electronic switching device
+* Buzzer/speaker
+* LED indicators
+
+Possible future additions:
+
+* Ventilation fan
+* Display
+* Bluetooth/Wi-Fi communication
+
+The heater is the primary actuator because it is responsible for controlling the brooder's temperature.
+
+---
+
+### 9. Fault Detection
+
+The system should detect several types of faults.
+
+#### Heater failure
+
+If:
+
+```text
+System commands heater ON
+        ↓
+Current not detected
+        ↓
+Possible heater/power failure
+```
+
+The system can attempt a controlled retry.
+
+If the problem continues:
+
+> **HEATER FAULT — CHECK SYSTEM**
+
+#### Temperature abnormality
+
+* Temperature too high
+* Temperature too low
+* Temperature fails to change as expected after heater activation
+
+#### Sensor failure
+
+Examples:
+
+* Sensor disconnected
+* Impossible readings
+* Sensor reading remains unchanged for an unusual period
+
+#### Control failure
+
+The system detects when the heater's actual state does not correspond to the commanded state.
+
+This makes the system **fault-aware rather than simply automatic**.
+
+---
+
+### 10. Expected Outcome
+
+The prototype should be able to:
+
+* Maintain an appropriate temperature range according to chick age.
+* Monitor humidity.
+* Monitor chick distribution/position.
+* Automatically adjust heating.
+* Detect heater failures.
+* Detect abnormal sensor conditions.
+* Alert the farmer when human intervention is required.
+* Reduce the need for continuous manual monitoring.
+* Provide a more responsive brooding environment.
+
+We should **not claim a specific percentage reduction in chick mortality or improved growth** until the system has been tested in real poultry conditions.
+
+---
+
+### 11. Hardware
+
+A possible prototype hardware setup:
+
+* ESP32 or comparable microcontroller
+* Temperature sensor
+* Humidity sensor
+* Chick-distribution/position sensors
+* Current sensor
+* Relay/MOSFET or suitable heater-control circuit
+* Heating element / heat lamp / brooder plate
+* Buzzer or speaker
+* LEDs
+* Power supply
+* Wires
+* Breadboard/PCB
+* Brooder enclosure/model
+
+Basic architecture:
+
+```text
+ Temperature ──────┐
+ Humidity ──────────┤
+ Chick Position ────┤
+                     ↓
+               ┌───────────┐
+ Current ──────►   ESP32   │
+               │           │
+               └─────┬─────┘
+                     │
+          ┌──────────┼──────────┐
+          ↓          ↓          ↓
+       HEATER      BUZZER      LED
+       CONTROL     ALERTS     STATUS
+```
+
+---
+
+### 12. Software
+
+#### Microcontroller software
+
+Likely C/C++.
+
+Responsibilities:
+
+* Read sensors
+* Store/receive chick information
+* Determine temperature threshold
+* Evaluate chick distribution
+* Control heater
+* Monitor heater current
+* Detect faults
+* Trigger alerts
+* Manage system states
+
+A state-machine approach fits the project well:
+
+```text
+START
+  ↓
+INITIALIZING
+  ↓
+MONITORING
+  ↓
+ ┌─────────┬────────────┬──────────┐
+ ↓         ↓            ↓
+TOO COLD   NORMAL       TOO HOT
+ ↓         ↓            ↓
+HEATING   MAINTAIN    COOLING/
+                       HEATER OFF
+ ↓         ↓            ↓
+ └─────────┴────────────┘
+          ↓
+     FAULT CHECK
+       ↓     ↓
+      NO     YES
+       ↓      ↓
+   MONITOR   ALERT
+       ↓
+      LOOP
+```
+
+#### Optional computer-vision software
+
+If the camera approach is eventually selected:
+
+* Python
+* OpenCV
+* Potential machine-learning/computer-vision model
+
+But this would be an **alternative architecture**, not a requirement for the initial prototype.
+
+---
+
+### 13. Competition Demo
+
+The demo should show the system **making decisions**, not just display a collection of components.
+
+#### Demo 1 — Normal condition
+
+Set:
+
+```text
+Chick age: 7 days
+Target: approximately 32–34°C
+Temperature: 33°C
+Chick distribution: normal
+Heater: controlled automatically
+```
+
+System:
+
+> **STATUS: COMFORTABLE**
+
+The system maintains the condition.
+
+---
+
+#### Demo 2 — Too cold
+
+Reduce the brooder temperature.
+
+The system detects:
+
+```text
+Temperature ↓
+       +
+Chicks concentrating around heat zone
+       ↓
+Possible cold condition
+       ↓
+Increase heating
+```
+
+The heater activates.
+
+---
+
+#### Demo 3 — Too hot
+
+Increase the temperature.
+
+The system detects:
+
+```text
+Temperature ↑
+       +
+Chicks moving away from heat zone
+       ↓
+Possible hot condition
+       ↓
+Reduce heating
+```
+
+The heater is reduced/switched off.
+
+---
+
+#### Demo 4 — Heater failure
+
+This should be one of the main demonstrations.
+
+Tell the system:
+
+```text
+HEATER = ON
+```
+
+Then intentionally disconnect/disable the heater.
+
+The system detects:
+
+```text
+Heater commanded ON
+        ↓
+No expected electrical current
+        ↓
+Temperature does not respond as expected
+        ↓
+HEATER FAULT
+        ↓
+Retry
+        ↓
+Fault persists
+        ↓
+ALERT FARMER
+```
+
+This demonstrates that the system doesn't merely **command** the heater—it also verifies whether the heater is actually functioning.
+
+---
+
+#### Demo 5 — Why chick distribution matters
+
+Demonstrate two situations:
+
+```text
+Temperature: 33°C
+Chicks heavily concentrated around heat source
+        ↓
+System investigates possible cold condition
+```
+
+versus:
+
+```text
+Temperature: 33°C
+Chicks distributed normally
+        ↓
+System considers condition normal
+```
+
+This demonstrates the project's central idea:
+
+> **The temperature sensor tells us what the environment is doing; chick-distribution sensing helps us understand how the chicks are responding.**
+
+**Camera option for the team:** If the team later decides that computer vision provides substantially better behaviour detection, a camera can replace the simpler chick-distribution sensors. For the initial BUILD NIGERIA prototype, however, the **low-cost sensor-based approach should remain the baseline to evaluate first.**
