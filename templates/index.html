@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PoultryGuard Dashboard</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            background: #f3f6f3;
+            color: #203329;
+            font-family: Arial, sans-serif;
+            line-height: 1.5;
+        }
+
+        main {
+            max-width: 1000px;
+            margin: 0 auto;
+            padding: 32px 20px;
+        }
+
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+
+        h1, h2, p {
+            margin-top: 0;
+        }
+
+        h1 {
+            margin-bottom: 4px;
+            font-size: 30px;
+        }
+
+        h2 {
+            font-size: 18px;
+            margin-bottom: 16px;
+        }
+
+        .muted {
+            color: #617168;
+        }
+
+        .badge {
+            padding: 6px 12px;
+            background: #e0ebe3;
+            border-radius: 20px;
+            font-size: 13px;
+            font-weight: bold;
+        }
+
+        .notice {
+            background: #fff3d6;
+            color: #715215;
+            border: 1px solid #e8d49e;
+            padding: 14px 16px;
+            border-radius: 12px;
+            margin-bottom: 24px;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        .card {
+            background: white;
+            border: 1px solid #dce5de;
+            border-radius: 16px;
+            padding: 24px;
+        }
+
+        .reading {
+            font-size: 42px;
+            font-weight: bold;
+            margin-bottom: 8px;
+        }
+
+        .activity {
+            font-size: 32px;
+            font-weight: bold;
+            margin-bottom: 8px;
+        }
+
+        .camera-placeholder {
+            min-height: 240px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            background: #edf2ee;
+            border: 2px dashed #bdcec1;
+            border-radius: 12px;
+            padding: 20px;
+        }
+
+        .camera-placeholder p {
+            margin-bottom: 8px;
+        }
+
+        .alert-list {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+
+        .alert-list li {
+            padding: 16px 0;
+            border-bottom: 1px solid #e7ece8;
+        }
+
+        .alert-list li:first-child {
+            padding-top: 0;
+        }
+
+        .alert-list li:last-child {
+            border-bottom: none;
+            padding-bottom: 0;
+        }
+
+        .alert-list p {
+            margin: 6px 0 0;
+            font-size: 14px;
+        }
+
+        footer {
+            margin-top: 24px;
+            font-size: 13px;
+        }
+
+        @media (max-width: 650px) {
+            .grid {
+                grid-template-columns: 1fr;
+            }
+
+            header {
+                align-items: flex-start;
+            }
+
+            h1 {
+                font-size: 25px;
+            }
+
+            .card {
+                padding: 20px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <main>
+        <header>
+            <div>
+                <h1>PoultryGuard</h1>
+                <p class="muted">Poultry monitoring dashboard</p>
+            </div>
+            <span class="badge">V1 Prototype</span>
+        </header>
+
+        <div class="notice">
+            <strong>Simulation mode.</strong>
+            All readings and alerts below are sample data.
+            No sensor or camera is connected.
+        </div>
+
+        <section class="grid" aria-label="Monitoring overview">
+            <article class="card">
+                <h2>Temperature</h2>
+                <p class="reading">{{ temperature }}°C</p>
+                <p class="muted">Simulated temperature reading</p>
+            </article>
+
+            <article class="card">
+                <h2>Flock activity</h2>
+                <p class="activity">{{ activity }}</p>
+                <p class="muted">Simulated activity status</p>
+            </article>
+        </section>
+
+        <section class="grid">
+            <article class="card">
+                <h2>Live camera feed</h2>
+
+                <div class="camera-placeholder">
+                    <p><strong>Camera not connected</strong></p>
+                    <p class="muted">
+                        Live video will appear here after integration.
+                    </p>
+                </div>
+            </article>
+
+            <article class="card">
+                <h2>Example alerts</h2>
+
+                <ul class="alert-list">
+                    {% for alert in alerts %}
+                    <li>
+                        <strong>{{ alert.message }}</strong>
+                        <p class="muted">{{ alert.detail }}</p>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </article>
+        </section>
+
+        <footer class="muted">
+            Page generated: {{ updated_at }} — laptop local time.
+            Refresh the page to reload sample data.
+            <br>
+            Team Ebenezer · Build Nigeria 2026
+        </footer>
+    </main>
+</body>
+</html>
