@@ -132,3 +132,61 @@ Smallholder poultry production in Nigeria faces distinct infrastructural challen
 5. **Penn State Extension**, *"Brooding and Rearing Small Poultry Flocks"*, Agricultural Science Bulletin, 2023.
 6. **Precision Livestock Farming (PLF) Research**, *"Computer vision-based detection of broiler spatial distribution and thermal comfort under spot-heating systems"*, Journal of Animal Science and Biotechnology & PubMed NIH (PMC8472912), 2021.
 7. **Food and Agriculture Organization (FAO)**, *"Small-scale poultry production in tropical climates: Technical and operational guides"*, FAO Animal Production and Health Manual, 2018.
+
+---
+
+## 7. Modular Cellular (UART / GSM) Expansion Architecture & Off-Grid Roadmap
+
+To ensure commercial viability across 100% of Nigerian poultry farming environments—including off-grid rural farming clusters in Ogun, Oyo, and Kaduna with zero Wi-Fi infrastructure—PoultryGuard specifies a modular **Cellular GSM/GPRS hardware expansion layer**.
+
+```
+  ┌────────────────────────────────────────────────────────────────────────┐
+  │                   POULTRYGUARD MODULAR PRODUCT TIERS                   │
+  ├───────────────────────────────────┬────────────────────────────────────┤
+  │ PoultryGuard Base (Target: ₦19.5k) │ PoultryGuard Pro Add-on (+₦6.5k)   │
+  ├───────────────────────────────────┼────────────────────────────────────┤
+  │ • ESP32-S3 + OV3660 Camera        │ • SIM800L / A7670 Cellular Module  │
+  │ • DS18B20 Temperature Probe       │ • SMA High-Gain Mast Antenna       │
+  │ • Local Wi-Fi / Hotspot Streaming │ • LM2596 4.0V Buck + 1000µF Buffer │
+  │ • Real-time Flask Web Dashboard   │ • Direct SMS Emergency Directives  │
+  │ • Reverse Tunnel Remote Access    │ • 2:00 AM Automated Voice Call     │
+  │ • Zero ongoing cellular cost      │ • Works on basic button phones     │
+  └───────────────────────────────────┴────────────────────────────────────┘
+```
+
+### A. Electrical & Pinout Architecture (UART Interconnect)
+* **ESP32-S3 Serial Port (UART1 / UART2):**
+  * `TX Pin` (ESP32) $\to$ `RX Pin` (SIM800L)
+  * `RX Pin` (ESP32) $\leftarrow$ `TX Pin` (SIM800L)
+  * `GND` $\to$ Common System Ground
+* **Power Regulation Subsystem:**
+  * SIM800L operates at $3.8\text{V} - 4.2\text{V}$ and draws transient radio transmission bursts up to **$2.0\text{ Amperes}$** during communication with distant cell masts.
+  * An onboard **LM2596 DC-DC step-down buck converter** steps 5V USB power down to $4.0\text{V}$.
+  * A **$1000\mu\text{F} \text{ 16V}$ electrolytic capacitor** placed across `VCC` and `GND` absorbs RF current transients, preventing MCU brownouts.
+
+### B. Standardized 3GPP AT Command Sequence for Critical Alerts
+
+```text
+// 1. Check registration on nearest telecom mast (MTN / Airtel / Glo)
+ESP32 -> AT+CREG?
+Modem <- +CREG: 0,1 (OK: Registered on Home Cellular Network)
+
+// 2. Set SMS text mode
+ESP32 -> AT+CMGF=1
+Modem <- OK
+
+// 3. Automated Emergency 2:00 AM Voice Call (Wakes the farmer during critical hypothermia)
+ESP32 -> ATD+2348012345678;
+Modem <- OK (Rings farmer's phone for 20 seconds, then hangs up)
+
+// 4. Dispatch Prescriptive SMS Directive (Works on any basic Nokia/Itel phone)
+ESP32 -> AT+CMGS="+2348012345678"
+ESP32 -> "POULTRYGUARD CRITICAL: Brooder temp dropped to 27.8C. Chicks huddling tightly under lamp. Lower lamp by 10cm or seal side curtains immediately!" <Ctrl+Z>
+Modem <- +CMGS: 182 (OK: Message Dispatched across Cellular Network)
+```
+
+### C. Competition Defense & Judge Pitch Script
+When questioned on farm connectivity constraints:
+> *"PoultryGuard operates on an offline-first hybrid model. In coops with Wi-Fi or phone hotspots, our secure reverse tunnel allows the farmer to view full live video from anywhere in the world without port-forwarding. 
+> 
+> For off-grid rural poultry farms with no Wi-Fi, PoultryGuard Pro integrates a low-cost ₦4,500 SIM800L cellular module. It communicates directly with the nearest telecom mast to send direct SMS alerts and dial the farmer's phone during 2:00 AM emergencies—ensuring 100% reachability even on a ₦5,000 basic button phone without data subscriptions."*
