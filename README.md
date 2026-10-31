@@ -71,24 +71,31 @@
 
 ---
 
-## 5. How to Run the Subsystems Locally
+## 5. How to Run the Subsystems Locally (Pre-Hardware Testbench)
 
-### A. Run Oluwatunmise's Web Dashboard:
+You can run the entire connected pipeline today on your laptop before the ESP32 arrives:
+
+### 1. (Optional) Start Mock ESP32-CAM Streamer:
 ```powershell
-# Create and activate virtual environment (optional)
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install flask
-
-# Start the dashboard
-.\.venv\Scripts\python.exe app.py
+python mock_esp32_stream.py --port 81
 ```
-Open **http://127.0.0.1:5000** in your web browser.
+*Serves a synthetic or webcam MJPEG video stream on `http://127.0.0.1:81/stream` (the exact same route as the ESP32-CAM firmware).*
 
-### B. Run Intisor's OpenCV Activity Engine:
+### 2. Start the Web Dashboard:
 ```powershell
+python app.py
+```
+*Open **http://127.0.0.1:5000** in your browser. Shows real-time updating temperature, flock activity, live stream preview, and active alerts.*
+
+### 3. Start the OpenCV Activity Engine:
+```powershell
+# Ingest from webcam (default):
 python poultryguard_cv.py
+
+# Ingest from Mock ESP32 stream:
+python poultryguard_cv.py --source http://127.0.0.1:81/stream
 ```
-*Displays both the live video feed with HUD status and the motion mask, printing standard JSON telemetry every second.*
+*Processes motion, applies brooder lamp flash compensation and temporal hysteresis, and automatically dispatches live telemetry to the Flask dashboard via REST API.*
 
 ---
 

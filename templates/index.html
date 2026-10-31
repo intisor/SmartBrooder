@@ -51,11 +51,18 @@
         }
 
         .badge {
-            padding: 6px 12px;
+            padding: 6px 14px;
             background: #e0ebe3;
             border-radius: 20px;
             font-size: 13px;
             font-weight: bold;
+            transition: all 0.3s ease;
+        }
+
+        .badge-live {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
         }
 
         .notice {
@@ -65,6 +72,15 @@
             padding: 14px 16px;
             border-radius: 12px;
             margin-bottom: 24px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .notice-live {
+            background: #e8f5e9;
+            color: #1b5e20;
+            border: 1px solid #c8e6c9;
         }
 
         .grid {
@@ -79,6 +95,7 @@
             border: 1px solid #dce5de;
             border-radius: 16px;
             padding: 24px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.03);
         }
 
         .reading {
@@ -88,26 +105,48 @@
         }
 
         .activity {
-            font-size: 32px;
+            font-size: 28px;
             font-weight: bold;
+            margin-bottom: 4px;
+            transition: color 0.3s ease;
+        }
+
+        .score-pill {
+            display: inline-block;
+            font-size: 14px;
+            font-weight: 600;
+            padding: 2px 8px;
+            background: #f0f3f1;
+            border-radius: 6px;
             margin-bottom: 8px;
         }
 
-        .camera-placeholder {
-            min-height: 240px;
+        /* Status Colors */
+        .status-NORMAL { color: #2e7d32; }
+        .status-LOW_ACTIVITY { color: #e65100; }
+        .status-HIGH_ACTIVITY_STAMPEDE { color: #c62828; }
+        .status-CAMERA_OFFLINE { color: #757575; }
+
+        .camera-container {
+            min-height: 260px;
             display: flex;
             flex-direction: column;
             justify-content: center;
             align-items: center;
-            text-align: center;
             background: #edf2ee;
             border: 2px dashed #bdcec1;
             border-radius: 12px;
-            padding: 20px;
+            overflow: hidden;
+            position: relative;
         }
 
-        .camera-placeholder p {
-            margin-bottom: 8px;
+        .camera-stream {
+            width: 100%;
+            height: auto;
+            max-height: 320px;
+            object-fit: cover;
+            border-radius: 10px;
+            display: none;
         }
 
         .alert-list {
@@ -117,7 +156,7 @@
         }
 
         .alert-list li {
-            padding: 16px 0;
+            padding: 14px 0;
             border-bottom: 1px solid #e7ece8;
         }
 
@@ -131,9 +170,22 @@
         }
 
         .alert-list p {
-            margin: 6px 0 0;
+            margin: 4px 0 0;
             font-size: 14px;
         }
+
+        .alert-badge {
+            display: inline-block;
+            font-size: 11px;
+            font-weight: bold;
+            text-transform: uppercase;
+            padding: 2px 6px;
+            border-radius: 4px;
+            margin-right: 6px;
+        }
+        .alert-warning { background: #ffe0b2; color: #b75300; }
+        .alert-danger { background: #ffcdd2; color: #b71c1c; }
+        .alert-info { background: #e0f2fe; color: #0369a1; }
 
         footer {
             margin-top: 24px;
@@ -165,63 +217,178 @@
         <header>
             <div>
                 <h1>PoultryGuard</h1>
-                <p class="muted">Poultry monitoring dashboard</p>
+                <p class="muted">Intelligent Poultry & Brooder Telemetry Dashboard</p>
             </div>
-            <span class="badge">V1 Prototype</span>
+            <span id="system-badge" class="badge">V1 Prototype</span>
         </header>
 
-        <div class="notice">
-            <strong>Simulation mode.</strong>
-            All readings and alerts below are sample data.
-            No sensor or camera is connected.
+        <div id="system-notice" class="notice">
+            <span id="notice-text">
+                <strong>Simulation mode.</strong> Awaiting telemetry connection from CV engine or ESP32-CAM.
+            </span>
+            <span id="pulse-dot" style="font-size: 12px; color: #888;">● Standby</span>
         </div>
 
         <section class="grid" aria-label="Monitoring overview">
             <article class="card">
-                <h2>Temperature</h2>
-                <p class="reading">{{ temperature }}°C</p>
-                <p class="muted">Simulated temperature reading</p>
+                <h2>Brooder Temperature</h2>
+                <p id="temp-display" class="reading">{{ temperature }}°C</p>
+                <p id="temp-subtext" class="muted">Target brooding range: 32.0°C – 34.0°C</p>
             </article>
 
             <article class="card">
-                <h2>Flock activity</h2>
-                <p class="activity">{{ activity }}</p>
-                <p class="muted">Simulated activity status</p>
+                <h2>Flock Activity</h2>
+                <p id="activity-display" class="activity status-{{ activity }}">{{ activity }}</p>
+                <div>
+                    <span id="score-display" class="score-pill">Activity Score: {{ "%.3f"|format(activity_score) }}</span>
+                </div>
+                <p id="activity-subtext" class="muted">Temporal hysteresis filter active</p>
             </article>
         </section>
 
         <section class="grid">
             <article class="card">
-                <h2>Live camera feed</h2>
+                <h2>Live Camera Feed</h2>
+                <div id="camera-box" class="camera-container">
+                    <img id="live-stream-img"
+                         class="camera-stream"
+                         src="{{ stream_url }}"
+                         alt="Live Flock Stream"
+                         onload="handleStreamLoaded()"
+                         onerror="handleStreamError()" />
 
-                <div class="camera-placeholder">
-                    <p><strong>Camera not connected</strong></p>
-                    <p class="muted">
-                        Live video will appear here after integration.
-                    </p>
+                    <div id="camera-fallback" style="padding: 20px; text-align: center;">
+                        <p><strong>Camera Stream Disconnected</strong></p>
+                        <p class="muted">
+                            Listening for MJPEG feed at <code>{{ stream_url }}</code>
+                        </p>
+                        <small style="color: #888;">Start <code>mock_esp32_stream.py</code> or connect ESP32-S3</small>
+                    </div>
                 </div>
             </article>
 
             <article class="card">
-                <h2>Example alerts</h2>
-
-                <ul class="alert-list">
-                    {% for alert in alerts %}
-                    <li>
-                        <strong>{{ alert.message }}</strong>
-                        <p class="muted">{{ alert.detail }}</p>
-                    </li>
-                    {% endfor %}
+                <h2>Live System Alerts</h2>
+                <ul id="alert-container" class="alert-list">
+                    {% if alerts %}
+                        {% for alert in alerts %}
+                        <li>
+                            <span class="alert-badge alert-{{ alert.level }}">ALERT</span>
+                            <strong>{{ alert.message }}</strong>
+                            <p class="muted">{{ alert.detail }}</p>
+                        </li>
+                        {% endfor %}
+                    {% else %}
+                        <li id="no-alerts-item">
+                            <span class="alert-badge alert-info">NORMAL</span>
+                            <strong>All Parameters Nominal</strong>
+                            <p class="muted">No environmental or flock movement anomalies detected.</p>
+                        </li>
+                    {% endif %}
                 </ul>
             </article>
         </section>
 
         <footer class="muted">
-            Page generated: {{ updated_at }} — laptop local time.
-            Refresh the page to reload sample data.
+            Telemetry synchronized: <span id="last-updated-text">{{ updated_at }}</span>
             <br>
-            Team Ebenezer · Build Nigeria 2026
+            Team Ebenezer · Build Nigeria 2026 (Intisor & Oluwatunmise)
         </footer>
     </main>
+
+    <script>
+        function handleStreamLoaded() {
+            document.getElementById('live-stream-img').style.display = 'block';
+            document.getElementById('camera-fallback').style.display = 'none';
+        }
+
+        function handleStreamError() {
+            document.getElementById('live-stream-img').style.display = 'none';
+            document.getElementById('camera-fallback').style.display = 'block';
+        }
+
+        // Real-time polling function (fetches /api/telemetry every 1000ms)
+        async function pollTelemetry() {
+            try {
+                const res = await fetch('/api/telemetry');
+                if (!res.ok) return;
+                const data = await res.json();
+
+                // Update Temperature
+                if (data.temperature !== undefined) {
+                    document.getElementById('temp-display').textContent = data.temperature.toFixed(1) + '°C';
+                }
+
+                // Update Activity Status & Score
+                const actElem = document.getElementById('activity-display');
+                actElem.textContent = data.activity_status.replace(/_/g, ' ');
+                actElem.className = 'activity status-' + data.activity_status;
+
+                document.getElementById('score-display').textContent = 
+                    'Activity Score: ' + (data.activity_score !== undefined ? data.activity_score.toFixed(3) : '0.000');
+
+                // Update Timestamp
+                if (data.timestamp) {
+                    document.getElementById('last-updated-text').textContent = data.timestamp;
+                }
+
+                // Update System Live Mode Status Badge
+                const notice = document.getElementById('system-notice');
+                const noticeText = document.getElementById('notice-text');
+                const badge = document.getElementById('system-badge');
+                const pulse = document.getElementById('pulse-dot');
+
+                if (data.is_live) {
+                    badge.textContent = 'Live System Active';
+                    badge.className = 'badge badge-live';
+                    notice.className = 'notice notice-live';
+                    noticeText.innerHTML = '<strong>Live Stream Connected:</strong> Processing real-time vision telemetry from <em>' + data.source + '</em>.';
+                    pulse.innerHTML = '<span style="color: #2e7d32;">● Live Telemetry</span>';
+                }
+
+                // Update Alerts dynamically
+                const alertContainer = document.getElementById('alert-container');
+                if (data.activity_status === 'LOW_ACTIVITY') {
+                    alertContainer.innerHTML = `
+                        <li>
+                            <span class="alert-badge alert-warning">WARNING</span>
+                            <strong>Unusual Flock Inactivity</strong>
+                            <p class="muted">Sustained lack of motion detected (${data.activity_score.toFixed(3)}). Check brooder heating element.</p>
+                        </li>
+                    `;
+                } else if (data.activity_status === 'HIGH_ACTIVITY_STAMPEDE') {
+                    alertContainer.innerHTML = `
+                        <li>
+                            <span class="alert-badge alert-danger">DANGER</span>
+                            <strong>Flock Agitation / Stampede Alert</strong>
+                            <p class="muted">Sudden sustained erratic flock movement detected (${data.activity_score.toFixed(3)}). Check coop perimeter.</p>
+                        </li>
+                    `;
+                } else if (data.activity_status === 'CAMERA_OFFLINE') {
+                    alertContainer.innerHTML = `
+                        <li>
+                            <span class="alert-badge alert-danger">OFFLINE</span>
+                            <strong>Camera Video Signal Lost</strong>
+                            <p class="muted">Camera stream unreachable. Check Wi-Fi connection and 5V supply.</p>
+                        </li>
+                    `;
+                } else {
+                    alertContainer.innerHTML = `
+                        <li>
+                            <span class="alert-badge alert-info">NORMAL</span>
+                            <strong>All Parameters Nominal</strong>
+                            <p class="muted">Flock moving naturally within comfort baseline.</p>
+                        </li>
+                    `;
+                }
+
+            } catch (err) {
+                // Server restart or temporary drop
+            }
+        }
+
+        // Start 1-second polling cycle
+        setInterval(pollTelemetry, 1000);
+    </script>
 </body>
 </html>
