@@ -10,6 +10,7 @@ telemetry_state = {
     "activity_status": "NORMAL",
     "distribution_status": "EVEN_DISTRIBUTION",
     "huddling_ratio": 0.35,
+    "asymmetry_index": 0.10,
     "zones": {"heat_center": 0.35, "comfort_mid": 0.45, "outer_wall": 0.20},
     # Environmental & Hardware
     "temperature": 33.0,
@@ -22,13 +23,18 @@ telemetry_state = {
 
 
 def get_target_temperature_range(age_days):
-    """Returns (min_temp, max_temp) target based on chick age in days."""
-    if age_days <= 7:
-        return 32.0, 34.5  # Week 1: Day-Old Chicks (DOC)
+    """
+    Returns (min_temp, max_temp) target based on chick age in days.
+    Calibrated against Aviagen Ross 308 & Cobb500 Broiler Management Guides.
+    """
+    if age_days <= 2:
+        return 33.0, 34.5  # Days 1-2: Day-Old Chicks (DOC)
+    elif age_days <= 7:
+        return 31.0, 33.0  # Days 3-7: Week 1 Early Brooding
     elif age_days <= 14:
-        return 29.0, 31.5  # Week 2
+        return 29.0, 31.0  # Days 8-14: Week 2 Feathering
     else:
-        return 26.0, 28.5  # Week 3+
+        return 26.0, 28.0  # Days 15-21: Week 3 Grower Stage
 
 
 def evaluate_brooder_condition():
@@ -40,6 +46,7 @@ def evaluate_brooder_condition():
     act_status = telemetry_state["activity_status"]
     dist_status = telemetry_state["distribution_status"]
     huddle = telemetry_state["huddling_ratio"]
+    asym = telemetry_state.get("asymmetry_index", 0.0)
     age = telemetry_state["chick_age_days"]
 
     target_min, target_max = get_target_temperature_range(age)
@@ -60,7 +67,15 @@ def evaluate_brooder_condition():
             "danger",
         )
 
-    # 3. Cold Stress / Excessive Huddling
+    # 3. Asymmetric Draft Detection (Aviagen/Cobb Canonical Pattern 4)
+    if asym >= 0.48 or dist_status == "ASYMMETRIC_DRAFT_CLUSTER":
+        return (
+            "DRAFT_LEAK_DETECTED",
+            "Asymmetric flock clustering detected (Chicks pushed off-center). Inspect curtains or wall seams on the windward side for cold air leaks.",
+            "warning",
+        )
+
+    # 4. Cold Stress / Excessive Huddling
     if huddle >= 0.60 or dist_status == "HEAT_ZONE_HUDDLING":
         if temp < target_min:
             return (
@@ -75,7 +90,7 @@ def evaluate_brooder_condition():
                 "warning",
             )
 
-    # 4. Heat Stress / Perimeter Avoidance
+    # 5. Heat Stress / Perimeter Avoidance
     if dist_status == "PERIMETER_AVOIDANCE" or (temp > target_max and huddle < 0.20):
         return (
             "HEAT_STRESS_AVOIDANCE",
@@ -83,7 +98,7 @@ def evaluate_brooder_condition():
             "danger",
         )
 
-    # 5. Sustained Lethargy / Torpor
+    # 6. Sustained Lethargy / Torpor
     if act_status == "LOW_ACTIVITY":
         return (
             "LETHARGY_DEHYDRATION",
@@ -91,7 +106,7 @@ def evaluate_brooder_condition():
             "warning",
         )
 
-    # 6. Optimal Brooder Comfort
+    # 7. Optimal Brooder Comfort
     return (
         "COMFORT_OPTIMAL",
         f"Optimal brooding conditions for Day {age} chicks. Birds are active, feeding, and dispersed comfortably.",
@@ -154,6 +169,8 @@ def post_telemetry():
         telemetry_state["distribution_status"] = str(data["distribution_status"])
     if "huddling_ratio" in data:
         telemetry_state["huddling_ratio"] = float(data["huddling_ratio"])
+    if "asymmetry_index" in data:
+        telemetry_state["asymmetry_index"] = float(data["asymmetry_index"])
     if "zones" in data and isinstance(data["zones"], dict):
         telemetry_state["zones"] = data["zones"]
     if "temperature" in data:

@@ -195,8 +195,17 @@ def main():
             # Baseline resting distribution
             heat_ratio, mid_ratio, outer_ratio = 0.35, 0.45, 0.20
 
-        # Classify spatial behavior based on huddling ratio
-        if heat_ratio >= 0.60:
+        # Spatial Asymmetry Index for Draft Detection (Aviagen/Cobb Canonical Pattern 4)
+        left_fg = np.count_nonzero(fgmask[:, :cx])
+        right_fg = np.count_nonzero(fgmask[:, cx:])
+        lateral_total = left_fg + right_fg
+        asymmetry_index = round(abs(left_fg - right_fg) / max(1, lateral_total), 2)
+
+        # Classify spatial behavior based on huddling ratio and lateral draft asymmetry
+        if asymmetry_index >= 0.48 and heat_ratio < 0.60:
+            distribution_status = "ASYMMETRIC_DRAFT_CLUSTER"
+            dist_color = (0, 165, 255)  # Orange (Draft detected)
+        elif heat_ratio >= 0.60:
             distribution_status = "HEAT_ZONE_HUDDLING"
             dist_color = (0, 215, 255)  # Amber / Yellow
         elif outer_ratio >= 0.50:
@@ -238,6 +247,7 @@ def main():
                 "activity_status": current_status,
                 "distribution_status": distribution_status,
                 "huddling_ratio": heat_ratio,
+                "asymmetry_index": asymmetry_index,
                 "zones": {
                     "heat_center": heat_ratio,
                     "comfort_mid": mid_ratio,
