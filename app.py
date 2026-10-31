@@ -21,6 +21,9 @@ telemetry_state = {
     "stream_url": "http://127.0.0.1:81/stream",
 }
 
+# Rolling 60-point historical telemetry buffer for trend charts
+telemetry_history = []
+
 
 def get_target_temperature_range(age_days):
     """
@@ -187,12 +190,32 @@ def post_telemetry():
     telemetry_state["source"] = "Top-Down CV Engine"
 
     diagnosis, action, severity = evaluate_brooder_condition()
+
+    # Append to rolling 60-point history buffer
+    telemetry_history.append({
+        "timestamp": telemetry_state["timestamp"],
+        "temperature": telemetry_state["temperature"],
+        "activity_score": telemetry_state["activity_score"],
+        "huddling_ratio": telemetry_state["huddling_ratio"],
+        "asymmetry_index": telemetry_state["asymmetry_index"],
+        "diagnosis": diagnosis,
+        "severity": severity,
+    })
+    if len(telemetry_history) > 60:
+        telemetry_history.pop(0)
+
     return jsonify({
         "status": "success",
         "diagnosis": diagnosis,
         "action": action,
         "severity": severity,
     })
+
+
+@app.route("/api/history", methods=["GET"])
+def get_history():
+    """Returns rolling 60-point telemetry history for dashboard charts."""
+    return jsonify({"history": telemetry_history})
 
 
 @app.route("/api/settings", methods=["POST"])

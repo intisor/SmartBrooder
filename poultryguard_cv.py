@@ -135,6 +135,7 @@ def main():
                 "activity_status": "CAMERA_OFFLINE",
                 "distribution_status": "UNKNOWN",
                 "huddling_ratio": 0.0,
+                "asymmetry_index": 0.0,
                 "zones": {"heat_center": 0.0, "comfort_mid": 0.0, "outer_wall": 0.0},
                 "timestamp": datetime.now().isoformat(),
             }
@@ -142,6 +143,15 @@ def main():
             if args.telemetry_url:
                 post_telemetry_async(args.telemetry_url, offline_payload)
 
+            # Auto-reconnection logic for live network streams
+            if isinstance(source, str) and source.startswith("http"):
+                print(f"[Warning] Stream disconnected. Reconnecting to {source} in 2.0s...", flush=True)
+                time.sleep(2.0)
+                cap.release()
+                cap = cv2.VideoCapture(source)
+                continue
+
+            # Loop local recorded video files
             if isinstance(source, str) and not source.startswith("http"):
                 cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                 continue
