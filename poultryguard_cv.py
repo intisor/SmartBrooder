@@ -10,7 +10,9 @@ import requests
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="PoultryGuard V1 - Computer Vision Flock Activity Engine")
+    parser = argparse.ArgumentParser(
+        description="PoultryGuard V1 - Top-Down Flock Activity & Spatial Distribution Engine"
+    )
     parser.add_argument(
         "--source",
         type=str,
@@ -44,15 +46,38 @@ def parse_args():
 
 
 def post_telemetry_async(url, payload):
-    """Dispatch telemetry asynchronously to avoid blocking the video processing loop."""
+    """Dispatch telemetry asynchronously to prevent network latency from stalling video capture."""
     def _worker():
         try:
             requests.post(url, json=payload, timeout=0.5)
         except Exception:
-            # Flask server may be offline or starting up; ignore silently
             pass
 
     threading.Thread(target=_worker, daemon=True).start()
+
+
+def create_concentric_masks(h, w, r1_ratio=0.32, r2_ratio=0.68):
+    """
+    Creates circular concentric zone masks for a top-down brooder view:
+    - Zone 1: Center Heat Zone (inner circle directly under lamp)
+    - Zone 2: Middle Feeding & Comfort Ring (doughnut ring)
+    - Zone 3: Outer Perimeter / Wall Ring (edges near brooder guard)
+    """
+    center_x = w // 2
+    center_y = h // 2
+    max_dim = min(w, h)
+
+    r1 = int((max_dim / 2) * r1_ratio)
+    r2 = int((max_dim / 2) * r2_ratio)
+
+    y_grid, x_grid = np.ogrid[:h, :w]
+    dist_from_center = np.sqrt((x_grid - center_x) ** 2 + (y_grid - center_y) ** 2)
+
+    mask_heat = dist_from_center <= r1
+    mask_mid = (dist_from_center > r1) & (dist_from_center <= r2)
+    mask_outer = dist_from_center > r2
+
+    return mask_heat, mask_mid, mask_outer, (center_x, center_y, r1, r2)
 
 
 def main():
@@ -68,6 +93,9 @@ def main():
         offline_payload = {
             "activity_score": 0.0,
             "activity_status": "CAMERA_OFFLINE",
+            "distribution_status": "UNKNOWN",
+            "huddling_ratio": 0.0,
+            "zones": {"heat_center": 0.0, "comfort_mid": 0.0, "outer_wall": 0.0},
             "timestamp": datetime.now().isoformat(),
         }
         print(json.dumps(offline_payload), flush=True)
@@ -75,12 +103,9 @@ def main():
             post_telemetry_async(args.telemetry_url, offline_payload)
         sys.exit(1)
 
-    # Initialize MOG2 background subtractor
     fgbg = cv2.createBackgroundSubtractorMOG2(history=300, varThreshold=25, detectShadows=False)
-
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
 
-    # Hysteresis state tracking
     last_loop_time = time.time()
     last_telemetry_time = 0.0
     low_activity_duration = 0.0
@@ -90,8 +115,12 @@ def main():
 
     prev_gray = None
 
-    print(f"PoultryGuard CV Engine active [Source: {args.source}]")
-    print(f"Telemetry destination: {args.telemetry_url}")
+    # Pre-generate concentric zone masks for 640x480 resolution
+    mask_heat, mask_mid, mask_outer, zone_geom = create_concentric_masks(480, 640)
+    cx, cy, r1, r2 = zone_geom
+
+    print(f"PoultryGuard Spatial & Activity Engine active [Source: {args.source}]")
+    print("Concentric Brooder Zones: Center Heat Lamp | Mid Comfort | Outer Wall")
     print("Press 'q' in video window to exit.")
 
     while True:
@@ -101,17 +130,18 @@ def main():
         last_loop_time = now
 
         if not ret:
-            # Handle end-of-video or disconnect
             offline_payload = {
                 "activity_score": 0.0,
                 "activity_status": "CAMERA_OFFLINE",
+                "distribution_status": "UNKNOWN",
+                "huddling_ratio": 0.0,
+                "zones": {"heat_center": 0.0, "comfort_mid": 0.0, "outer_wall": 0.0},
                 "timestamp": datetime.now().isoformat(),
             }
             print(json.dumps(offline_payload), flush=True)
             if args.telemetry_url:
                 post_telemetry_async(args.telemetry_url, offline_payload)
 
-            # If looping video file, rewind
             if isinstance(source, str) and not source.startswith("http"):
                 cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                 continue
@@ -123,22 +153,17 @@ def main():
         # -------------------------------------------------------------
         # Brooder Lamp & Global Flash Compensation Filter
         # -------------------------------------------------------------
-        # If mean frame luminance jumps drastically across >80% of pixels,
-        # it is a heating lamp or room switch, not flock stampede.
         is_lighting_shift = False
         if prev_gray is not None:
             frame_diff = cv2.absdiff(prev_gray, gray)
             high_change_pixels = np.count_nonzero(frame_diff > 35)
-            total_pixels = gray.size
-            if high_change_pixels > (total_pixels * 0.75):
+            if high_change_pixels > (gray.size * 0.75):
                 is_lighting_shift = True
-                # Fast adapt background model to absorb lighting change
                 fgbg.apply(proc_frame, learningRate=0.7)
 
         prev_gray = gray.copy()
 
         if is_lighting_shift:
-            # Suppress false motion surge from lamp switch
             raw_score = smoothed_score
             fgmask = np.zeros((480, 640), dtype=np.uint8)
         else:
@@ -150,10 +175,36 @@ def main():
             total_pixels = fgmask.shape[0] * fgmask.shape[1]
             raw_score = non_zero_count / total_pixels
 
-        # Normalize score into [0.0, 1.0]
         instant_score = min(1.0, raw_score * 3.5)
-        # Exponential Moving Average for jitter elimination
         smoothed_score = round(float((0.75 * smoothed_score) + (0.25 * instant_score)), 3)
+
+        # -------------------------------------------------------------
+        # Spatial Distribution & Huddling Analysis
+        # -------------------------------------------------------------
+        # Quantify active pixels in each concentric brooder zone
+        fg_heat = np.count_nonzero(fgmask[mask_heat])
+        fg_mid = np.count_nonzero(fgmask[mask_mid])
+        fg_outer = np.count_nonzero(fgmask[mask_outer])
+        total_fg = fg_heat + fg_mid + fg_outer
+
+        if total_fg > 10:
+            heat_ratio = round(fg_heat / total_fg, 2)
+            mid_ratio = round(fg_mid / total_fg, 2)
+            outer_ratio = round(fg_outer / total_fg, 2)
+        else:
+            # Baseline resting distribution
+            heat_ratio, mid_ratio, outer_ratio = 0.35, 0.45, 0.20
+
+        # Classify spatial behavior based on huddling ratio
+        if heat_ratio >= 0.60:
+            distribution_status = "HEAT_ZONE_HUDDLING"
+            dist_color = (0, 215, 255)  # Amber / Yellow
+        elif outer_ratio >= 0.50:
+            distribution_status = "PERIMETER_AVOIDANCE"
+            dist_color = (0, 0, 255)    # Red (avoiding hot lamp)
+        else:
+            distribution_status = "EVEN_DISTRIBUTION"
+            dist_color = (0, 255, 0)    # Green (comfortable)
 
         # -------------------------------------------------------------
         # Temporal Hysteresis State Machine
@@ -168,24 +219,30 @@ def main():
             low_activity_duration = max(0.0, low_activity_duration - dt)
             stampede_duration = max(0.0, stampede_duration - dt)
 
-        # State transitions requiring sustained duration
         if low_activity_duration >= args.low_seconds:
             current_status = "LOW_ACTIVITY"
-            status_color = (0, 215, 255)  # Amber / Yellow
+            status_color = (0, 215, 255)
         elif stampede_duration >= args.stampede_seconds:
             current_status = "HIGH_ACTIVITY_STAMPEDE"
-            status_color = (0, 0, 255)    # Red
+            status_color = (0, 0, 255)
         else:
             current_status = "NORMAL"
-            status_color = (0, 255, 0)    # Green
+            status_color = (0, 255, 0)
 
         # -------------------------------------------------------------
-        # Periodic Telemetry Dispatch (1.0 second throttle)
+        # Periodic Telemetry Dispatch (1.0s throttle)
         # -------------------------------------------------------------
         if now - last_telemetry_time >= 1.0:
             payload = {
                 "activity_score": smoothed_score,
                 "activity_status": current_status,
+                "distribution_status": distribution_status,
+                "huddling_ratio": heat_ratio,
+                "zones": {
+                    "heat_center": heat_ratio,
+                    "comfort_mid": mid_ratio,
+                    "outer_wall": outer_ratio,
+                },
                 "timestamp": datetime.now().isoformat(),
             }
             print(json.dumps(payload), flush=True)
@@ -194,29 +251,38 @@ def main():
             last_telemetry_time = now
 
         # -------------------------------------------------------------
-        # GUI Overlay & Display
+        # HUD Overlay & Brooder Concentric Zone Visualizer
         # -------------------------------------------------------------
         if not args.no_gui:
-            overlay = proc_frame.copy()
-            cv2.rectangle(overlay, (10, 10), (460, 115), (15, 20, 15), -1)
-            cv2.addWeighted(overlay, 0.7, proc_frame, 0.3, 0, proc_frame)
+            # Draw concentric zone rings on live feed
+            cv2.circle(proc_frame, (cx, cy), r1, (0, 165, 255), 2)  # Heat zone ring (Orange)
+            cv2.circle(proc_frame, (cx, cy), r2, (100, 255, 100), 1)  # Comfort boundary (Light green)
 
-            cv2.putText(proc_frame, "PoultryGuard V1 - Live Activity Monitor", (20, 32),
+            # HUD Background Box
+            overlay = proc_frame.copy()
+            cv2.rectangle(overlay, (10, 10), (500, 140), (15, 20, 15), -1)
+            cv2.addWeighted(overlay, 0.72, proc_frame, 0.28, 0, proc_frame)
+
+            cv2.putText(proc_frame, "PoultryGuard - Top-Down Brooder Monitor", (20, 32),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
-            cv2.putText(proc_frame, f"Score:  {smoothed_score:.3f}", (20, 58),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
-            cv2.putText(proc_frame, f"Status: {current_status}", (20, 84),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.65, status_color, 2, cv2.LINE_AA)
-            
-            # Timer progress indicators
+            cv2.putText(proc_frame, f"Motion: {smoothed_score:.3f} ({current_status})", (20, 58),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.60, status_color, 2, cv2.LINE_AA)
+            cv2.putText(proc_frame, f"Spatial: {distribution_status}", (20, 84),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.60, dist_color, 2, cv2.LINE_AA)
+
+            # Zone breakdown percentage bar
+            zone_text = f"Heat Zone: {int(heat_ratio*100)}% | Feeding: {int(mid_ratio*100)}% | Perimeter: {int(outer_ratio*100)}%"
+            cv2.putText(proc_frame, zone_text, (20, 110), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (220, 220, 220), 1)
+
+            # Progress indicators for sustained timers
             if low_activity_duration > 0 and current_status != "LOW_ACTIVITY":
                 subtext = f"Low motion: {low_activity_duration:.1f}s / {args.low_seconds:.0f}s"
-                cv2.putText(proc_frame, subtext, (20, 106), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (180, 180, 180), 1)
+                cv2.putText(proc_frame, subtext, (20, 130), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (180, 180, 180), 1)
             elif stampede_duration > 0 and current_status != "HIGH_ACTIVITY_STAMPEDE":
                 subtext = f"Agitation: {stampede_duration:.1f}s / {args.stampede_seconds:.0f}s"
-                cv2.putText(proc_frame, subtext, (20, 106), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 165, 255), 1)
+                cv2.putText(proc_frame, subtext, (20, 130), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 165, 255), 1)
 
-            cv2.imshow("PoultryGuard - Live Feed", proc_frame)
+            cv2.imshow("PoultryGuard - Live Feed (Top-Down)", proc_frame)
             cv2.imshow("PoultryGuard - Motion Mask", fgmask)
 
             if cv2.waitKey(1) & 0xFF == ord('q'):

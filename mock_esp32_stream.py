@@ -56,12 +56,11 @@ class VideoStreamHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(
                 b"<html><body><h1>PoultryGuard Mock ESP32-CAM Server</h1>"
-                b"<p>Stream route available at: <a href='/stream'>/stream</a></p>"
+                b"<p>Top-Down MJPEG stream available at: <a href='/stream'>/stream</a></p>"
                 b"</body></html>"
             )
 
     def log_message(self, format, *args):
-        # Suppress routine GET spam in console
         return
 
 
@@ -77,7 +76,7 @@ class CameraFeed:
         try:
             self.cap = cv2.VideoCapture(source)
             if not self.cap.isOpened():
-                print(f"[Warning] Cannot open video source '{source}'. Falling back to synthetic test pattern.")
+                print(f"[Info] Video source '{source}' not open. Using top-down synthetic brooder simulator.")
                 self.synthetic = True
         except Exception:
             self.synthetic = True
@@ -90,37 +89,57 @@ class CameraFeed:
             if ret:
                 return frame
             else:
-                # Loop video file if ended
                 if isinstance(self.source, str):
                     self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                     ret, frame = self.cap.read()
                     if ret:
                         return frame
 
-        # Synthetic brooder test pattern with simulated moving flock
+        # Synthetic Top-Down Brooder Simulation (640x480)
         self.tick += 1
         h, w = 480, 640
-        frame = np.full((h, w, 3), (25, 40, 30), dtype=np.uint8)
+        frame = np.full((h, w, 3), (28, 42, 32), dtype=np.uint8)  # Dark brooder litter bedding
 
-        # Draw heat zone perimeter
-        cv2.circle(frame, (320, 240), 160, (40, 60, 180), 2)
-        cv2.putText(frame, "Heat Lamp Zone", (260, 100), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (100, 140, 255), 1)
+        cx, cy = w // 2, h // 2
+        r1, r2 = 100, 200
 
-        # Draw simulated chicks moving organically
-        for i in range(12):
-            angle = (self.tick * 0.03 + (i * 0.5)) % (2 * np.pi)
-            radius = 60 + (i * 7) + (np.sin(self.tick * 0.05 + i) * 20)
-            cx = int(320 + radius * np.cos(angle))
-            cy = int(240 + radius * np.sin(angle))
-            cv2.circle(frame, (cx, cy), 8, (120, 220, 240), -1)  # Yellow chick
+        # Draw Brooder Ring Perimeter (Corrugated Cardboard Guard)
+        cv2.circle(frame, (cx, cy), 230, (80, 110, 95), 3)
 
-        # HUD header
+        # Draw Zone Boundaries
+        cv2.circle(frame, (cx, cy), r2, (60, 90, 75), 1)
+        cv2.circle(frame, (cx, cy), r1, (30, 80, 180), 2)  # Heat zone lamp radius (Orange/Red)
+
+        # Heat Lamp Bulb representation in center
+        cv2.circle(frame, (cx, cy), 18, (0, 140, 255), -1)
+        cv2.putText(frame, "Heat Lamp", (cx - 36, cy - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 180, 255), 1)
+
+        # Simulated flock of 18 chicks moving organically in top-down view
+        # Mode shifts every 300 ticks (~15 seconds) between Comfortable and Huddling
+        cycle = (self.tick // 300) % 2
+        is_huddling = (cycle == 1)
+
+        for i in range(18):
+            angle = (self.tick * 0.02 + (i * 0.35)) % (2 * np.pi)
+            if is_huddling:
+                # Clustered tightly inside heat lamp radius
+                base_r = 30 + (i % 6) * 10
+            else:
+                # Dispersed comfortably across feeding zone
+                base_r = 60 + (i * 8) + (np.sin(self.tick * 0.04 + i) * 15)
+
+            chick_x = int(cx + base_r * np.cos(angle))
+            chick_y = int(cy + base_r * np.sin(angle))
+            cv2.circle(frame, (chick_x, chick_y), 7, (130, 225, 245), -1)  # Yellow chick body
+
+        # Top-down HUD label
+        mode_label = "COLD STRESS (Huddling Simulation)" if is_huddling else "COMFORTABLE (Even Dispersion)"
         cv2.putText(
             frame,
-            f"PoultryGuard Mock ESP32-CAM [Port 81] {time.strftime('%H:%M:%S')}",
-            (15, 30),
+            f"PoultryGuard Overhead Stream - {mode_label}",
+            (15, 28),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.6,
+            0.52,
             (255, 255, 255),
             1,
             cv2.LINE_AA,
@@ -130,7 +149,7 @@ class CameraFeed:
 
 def main():
     parser = argparse.ArgumentParser(description="Mock ESP32-CAM MJPEG Stream Server")
-    parser.add_argument("--port", type=int, default=81, help="Stream port (default: 81, same as ESP32-CAM)")
+    parser.add_argument("--port", type=int, default=81, help="Stream port (default: 81)")
     parser.add_argument("--source", type=str, default="0", help="Webcam index (0) or video file path")
     args = parser.parse_args()
 

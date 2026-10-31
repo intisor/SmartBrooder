@@ -3,25 +3,23 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PoultryGuard Dashboard</title>
+    <title>PoultryGuard - Farmer Brooder Dashboard</title>
 
     <style>
-        * {
-            box-sizing: border-box;
-        }
+        * { box-sizing: border-box; }
 
         body {
             margin: 0;
-            background: #f3f6f3;
-            color: #203329;
-            font-family: Arial, sans-serif;
+            background: #f4f6f4;
+            color: #1c2b22;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
             line-height: 1.5;
         }
 
         main {
-            max-width: 1000px;
+            max-width: 1040px;
             margin: 0 auto;
-            padding: 32px 20px;
+            padding: 28px 20px;
         }
 
         header {
@@ -29,60 +27,103 @@
             justify-content: space-between;
             align-items: center;
             gap: 16px;
-            margin-bottom: 24px;
+            margin-bottom: 20px;
         }
 
-        h1, h2, p {
-            margin-top: 0;
-        }
+        h1, h2, h3, p { margin-top: 0; }
+        h1 { margin-bottom: 2px; font-size: 28px; font-weight: 700; color: #143522; }
+        h2 { font-size: 17px; margin-bottom: 12px; font-weight: 600; color: #2e4436; }
 
-        h1 {
-            margin-bottom: 4px;
-            font-size: 30px;
-        }
-
-        h2 {
-            font-size: 18px;
-            margin-bottom: 16px;
-        }
-
-        .muted {
-            color: #617168;
-        }
+        .muted { color: #5d6f64; font-size: 14px; }
 
         .badge {
             padding: 6px 14px;
-            background: #e0ebe3;
+            background: #e2ede5;
             border-radius: 20px;
             font-size: 13px;
-            font-weight: bold;
-            transition: all 0.3s ease;
+            font-weight: 600;
         }
 
         .badge-live {
-            background: #d4edda;
-            color: #155724;
-            border: 1px solid #c3e6cb;
+            background: #d1fae5;
+            color: #065f46;
+            border: 1px solid #a7f3d0;
         }
 
-        .notice {
-            background: #fff3d6;
-            color: #715215;
-            border: 1px solid #e8d49e;
-            padding: 14px 16px;
-            border-radius: 12px;
-            margin-bottom: 24px;
+        /* Farmer Prescriptive Banner */
+        .action-banner {
+            border-radius: 14px;
+            padding: 18px 22px;
+            margin-bottom: 22px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            transition: all 0.3s ease;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+        }
+
+        .action-banner.severity-normal {
+            background: #ecfdf5;
+            border: 1.5px solid #a7f3d0;
+            color: #065f46;
+        }
+        .action-banner.severity-warning {
+            background: #fffbeb;
+            border: 1.5px solid #fde68a;
+            color: #92400e;
+        }
+        .action-banner.severity-danger {
+            background: #fef2f2;
+            border: 1.5px solid #fecaca;
+            color: #991b1b;
+        }
+
+        .action-title {
+            font-size: 18px;
+            font-weight: 700;
             display: flex;
             align-items: center;
+            gap: 8px;
+        }
+
+        .action-directive {
+            font-size: 15px;
+            font-weight: 500;
+            line-height: 1.4;
+        }
+
+        /* Controls Bar */
+        .controls-card {
+            background: white;
+            border: 1px solid #dce5de;
+            border-radius: 14px;
+            padding: 16px 20px;
+            margin-bottom: 20px;
+            display: flex;
             justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
         }
 
-        .notice-live {
-            background: #e8f5e9;
-            color: #1b5e20;
-            border: 1px solid #c8e6c9;
+        .select-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 14px;
+            font-weight: 600;
         }
 
+        select {
+            padding: 6px 12px;
+            border-radius: 8px;
+            border: 1px solid #c7d4cb;
+            font-size: 14px;
+            background: #f9fbf9;
+            color: #1c2b22;
+        }
+
+        /* Grid Cards */
         .grid {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -94,47 +135,64 @@
             background: white;
             border: 1px solid #dce5de;
             border-radius: 16px;
-            padding: 24px;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+            padding: 22px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.02);
         }
 
         .reading {
-            font-size: 42px;
-            font-weight: bold;
-            margin-bottom: 8px;
-        }
-
-        .activity {
-            font-size: 28px;
-            font-weight: bold;
+            font-size: 40px;
+            font-weight: 700;
             margin-bottom: 4px;
-            transition: color 0.3s ease;
+            color: #143522;
         }
 
-        .score-pill {
-            display: inline-block;
-            font-size: 14px;
+        .activity-text {
+            font-size: 24px;
+            font-weight: 700;
+            margin-bottom: 4px;
+        }
+
+        /* Distribution Visualizer Bar */
+        .distribution-bar {
+            height: 22px;
+            border-radius: 8px;
+            display: flex;
+            overflow: hidden;
+            background: #eef2ef;
+            margin: 12px 0 8px 0;
+            border: 1px solid #d8e2da;
+        }
+
+        .bar-heat {
+            background: #f59e0b;
+            transition: width 0.4s ease;
+        }
+        .bar-mid {
+            background: #10b981;
+            transition: width 0.4s ease;
+        }
+        .bar-outer {
+            background: #94a3b8;
+            transition: width 0.4s ease;
+        }
+
+        .dist-legend {
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
             font-weight: 600;
-            padding: 2px 8px;
-            background: #f0f3f1;
-            border-radius: 6px;
-            margin-bottom: 8px;
+            color: #4b5d52;
         }
 
-        /* Status Colors */
-        .status-NORMAL { color: #2e7d32; }
-        .status-LOW_ACTIVITY { color: #e65100; }
-        .status-HIGH_ACTIVITY_STAMPEDE { color: #c62828; }
-        .status-CAMERA_OFFLINE { color: #757575; }
-
+        /* Camera Box */
         .camera-container {
-            min-height: 260px;
+            min-height: 270px;
             display: flex;
             flex-direction: column;
             justify-content: center;
             align-items: center;
-            background: #edf2ee;
-            border: 2px dashed #bdcec1;
+            background: #eef3ef;
+            border: 2px dashed #b9cdbe;
             border-radius: 12px;
             overflow: hidden;
             position: relative;
@@ -145,69 +203,24 @@
             height: auto;
             max-height: 320px;
             object-fit: cover;
-            border-radius: 10px;
             display: none;
         }
 
-        .alert-list {
-            list-style: none;
-            padding: 0;
-            margin: 0;
-        }
-
-        .alert-list li {
-            padding: 14px 0;
-            border-bottom: 1px solid #e7ece8;
-        }
-
-        .alert-list li:first-child {
-            padding-top: 0;
-        }
-
-        .alert-list li:last-child {
-            border-bottom: none;
-            padding-bottom: 0;
-        }
-
-        .alert-list p {
-            margin: 4px 0 0;
-            font-size: 14px;
-        }
-
-        .alert-badge {
-            display: inline-block;
-            font-size: 11px;
-            font-weight: bold;
-            text-transform: uppercase;
-            padding: 2px 6px;
-            border-radius: 4px;
-            margin-right: 6px;
-        }
-        .alert-warning { background: #ffe0b2; color: #b75300; }
-        .alert-danger { background: #ffcdd2; color: #b71c1c; }
-        .alert-info { background: #e0f2fe; color: #0369a1; }
+        /* Status colors */
+        .color-NORMAL { color: #059669; }
+        .color-LOW_ACTIVITY { color: #d97706; }
+        .color-HIGH_ACTIVITY_STAMPEDE { color: #dc2626; }
+        .color-CAMERA_OFFLINE { color: #6b7280; }
 
         footer {
             margin-top: 24px;
             font-size: 13px;
         }
 
-        @media (max-width: 650px) {
-            .grid {
-                grid-template-columns: 1fr;
-            }
-
-            header {
-                align-items: flex-start;
-            }
-
-            h1 {
-                font-size: 25px;
-            }
-
-            .card {
-                padding: 20px;
-            }
+        @media (max-width: 720px) {
+            .grid { grid-template-columns: 1fr; }
+            header { flex-direction: column; align-items: flex-start; }
+            .controls-card { flex-direction: column; align-items: flex-start; }
         }
     </style>
 </head>
@@ -216,83 +229,109 @@
     <main>
         <header>
             <div>
-                <h1>PoultryGuard</h1>
-                <p class="muted">Intelligent Poultry & Brooder Telemetry Dashboard</p>
+                <h1>PoultryGuard V1</h1>
+                <p class="muted">Intelligent Top-Down Brooder Monitor & Flock Comfort Advisor</p>
             </div>
-            <span id="system-badge" class="badge">V1 Prototype</span>
+            <span id="system-badge" class="badge">Simulation Mode</span>
         </header>
 
-        <div id="system-notice" class="notice">
-            <span id="notice-text">
-                <strong>Simulation mode.</strong> Awaiting telemetry connection from CV engine or ESP32-CAM.
-            </span>
-            <span id="pulse-dot" style="font-size: 12px; color: #888;">● Standby</span>
-        </div>
+        <!-- Dynamic Farmer Prescriptive Banner -->
+        <section id="action-banner" class="action-banner severity-{{ severity }}">
+            <div id="action-title" class="action-title">
+                <span>{{ diagnosis.replace('_', ' ') }}</span>
+            </div>
+            <div id="action-directive" class="action-directive">
+                {{ action }}
+            </div>
+        </section>
 
-        <section class="grid" aria-label="Monitoring overview">
+        <!-- Brooder Age & Target Settings Bar -->
+        <section class="controls-card">
+            <div class="select-group">
+                <label for="age-select">Flock Growth Stage:</label>
+                <select id="age-select" onchange="updateFlockAge(this.value)">
+                    <option value="3" {% if chick_age_days <= 7 %}selected{% endif %}>Week 1: Day-Old Chicks (Target: 32°C - 34.5°C)</option>
+                    <option value="10" {% if chick_age_days > 7 and chick_age_days <= 14 %}selected{% endif %}>Week 2: Feathering (Target: 29°C - 31.5°C)</option>
+                    <option value="17" {% if chick_age_days > 14 %}selected{% endif %}>Week 3+: Active Growers (Target: 26°C - 28.5°C)</option>
+                </select>
+            </div>
+            <div class="muted">
+                Camera Perspective: <strong>Overhead (Top-Down)</strong>
+            </div>
+        </section>
+
+        <section class="grid" aria-label="Sensor and Vision Overview">
+            <!-- Temperature Card -->
             <article class="card">
                 <h2>Brooder Temperature</h2>
-                <p id="temp-display" class="reading">{{ temperature }}°C</p>
-                <p id="temp-subtext" class="muted">Target brooding range: 32.0°C – 34.0°C</p>
+                <p id="temp-display" class="reading">{{ "%.1f"|format(temperature) }}°C</p>
+                <p id="temp-target-text" class="muted">
+                    Target range: <strong id="temp-range-val">{{ target_min }}°C – {{ target_max }}°C</strong>
+                </p>
+                <small style="color: #6a7c71;">Sensor: DS18B20 1-Wire Probe (GPIO 14/21)</small>
             </article>
 
+            <!-- Flock Activity & Movement Card -->
             <article class="card">
-                <h2>Flock Activity</h2>
-                <p id="activity-display" class="activity status-{{ activity }}">{{ activity }}</p>
-                <div>
-                    <span id="score-display" class="score-pill">Activity Score: {{ "%.3f"|format(activity_score) }}</span>
-                </div>
-                <p id="activity-subtext" class="muted">Temporal hysteresis filter active</p>
+                <h2>Flock Activity Score</h2>
+                <p id="activity-display" class="activity-text color-{{ activity }}">{{ activity.replace('_', ' ') }}</p>
+                <p class="muted">
+                    Activity Index: <strong id="score-display">{{ "%.3f"|format(activity_score) }}</strong> (Filtered for sleep cycles)
+                </p>
+                <small style="color: #6a7c71;">Detection: MOG2 temporal hysteresis filter</small>
             </article>
         </section>
 
         <section class="grid">
+            <!-- Camera Stream Card -->
             <article class="card">
-                <h2>Live Camera Feed</h2>
-                <div id="camera-box" class="camera-container">
+                <h2>Top-Down Brooder Stream</h2>
+                <div class="camera-container">
                     <img id="live-stream-img"
                          class="camera-stream"
                          src="{{ stream_url }}"
-                         alt="Live Flock Stream"
+                         alt="Top-Down Brooder Camera Stream"
                          onload="handleStreamLoaded()"
                          onerror="handleStreamError()" />
 
-                    <div id="camera-fallback" style="padding: 20px; text-align: center;">
-                        <p><strong>Camera Stream Disconnected</strong></p>
-                        <p class="muted">
-                            Listening for MJPEG feed at <code>{{ stream_url }}</code>
-                        </p>
+                    <div id="camera-fallback" style="padding: 24px; text-align: center;">
+                        <p><strong>Top-Down Stream Awaiting Connection</strong></p>
+                        <p class="muted">Listening for ESP32-CAM MJPEG stream at <code>{{ stream_url }}</code></p>
                         <small style="color: #888;">Start <code>mock_esp32_stream.py</code> or connect ESP32-S3</small>
                     </div>
                 </div>
             </article>
 
+            <!-- Spatial Distribution / Huddling Card -->
             <article class="card">
-                <h2>Live System Alerts</h2>
-                <ul id="alert-container" class="alert-list">
-                    {% if alerts %}
-                        {% for alert in alerts %}
-                        <li>
-                            <span class="alert-badge alert-{{ alert.level }}">ALERT</span>
-                            <strong>{{ alert.message }}</strong>
-                            <p class="muted">{{ alert.detail }}</p>
-                        </li>
-                        {% endfor %}
-                    {% else %}
-                        <li id="no-alerts-item">
-                            <span class="alert-badge alert-info">NORMAL</span>
-                            <strong>All Parameters Nominal</strong>
-                            <p class="muted">No environmental or flock movement anomalies detected.</p>
-                        </li>
-                    {% endif %}
-                </ul>
+                <h2>Spatial Distribution (Huddling)</h2>
+                <p id="dist-status-text" style="font-size: 18px; font-weight: 700; margin-bottom: 6px;">
+                    {{ distribution_status.replace('_', ' ') }}
+                </p>
+
+                <!-- 3-Segment Proportional Zone Bar -->
+                <div class="distribution-bar">
+                    <div id="bar-heat" class="bar-heat" style="width: {{ (zones.heat_center * 100)|int }}%;"></div>
+                    <div id="bar-mid" class="bar-mid" style="width: {{ (zones.comfort_mid * 100)|int }}%;"></div>
+                    <div id="bar-outer" class="bar-outer" style="width: {{ (zones.outer_wall * 100)|int }}%;"></div>
+                </div>
+
+                <div class="dist-legend">
+                    <span>🔥 Heat Zone: <strong id="val-heat">{{ (zones.heat_center * 100)|int }}%</strong></span>
+                    <span>🌱 Feeding: <strong id="val-mid">{{ (zones.comfort_mid * 100)|int }}%</strong></span>
+                    <span>🚪 Wall: <strong id="val-outer">{{ (zones.outer_wall * 100)|int }}%</strong></span>
+                </div>
+
+                <p class="muted" style="margin-top: 14px; font-size: 13px;">
+                    <em>Huddling > 60% indicates chicks are cold and clumping. Wall concentration > 50% indicates chicks are avoiding excess heat.</em>
+                </p>
             </article>
         </section>
 
         <footer class="muted">
             Telemetry synchronized: <span id="last-updated-text">{{ updated_at }}</span>
             <br>
-            Team Ebenezer · Build Nigeria 2026 (Intisor & Oluwatunmise)
+            Team Ebenezer · BUILD NIGERIA 2026 · Intisor & Oluwatunmise
         </footer>
     </main>
 
@@ -307,87 +346,75 @@
             document.getElementById('camera-fallback').style.display = 'block';
         }
 
-        // Real-time polling function (fetches /api/telemetry every 1000ms)
+        async function updateFlockAge(ageDays) {
+            try {
+                await fetch('/api/settings', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ chick_age_days: parseInt(ageDays) })
+                });
+                pollTelemetry();
+            } catch (err) {}
+        }
+
         async function pollTelemetry() {
             try {
                 const res = await fetch('/api/telemetry');
                 if (!res.ok) return;
                 const data = await res.json();
 
-                // Update Temperature
+                // 1. Update Temperature
                 if (data.temperature !== undefined) {
                     document.getElementById('temp-display').textContent = data.temperature.toFixed(1) + '°C';
                 }
-
-                // Update Activity Status & Score
-                const actElem = document.getElementById('activity-display');
-                actElem.textContent = data.activity_status.replace(/_/g, ' ');
-                actElem.className = 'activity status-' + data.activity_status;
-
-                document.getElementById('score-display').textContent = 
-                    'Activity Score: ' + (data.activity_score !== undefined ? data.activity_score.toFixed(3) : '0.000');
-
-                // Update Timestamp
-                if (data.timestamp) {
-                    document.getElementById('last-updated-text').textContent = data.timestamp;
+                if (data.target_min && data.target_max) {
+                    document.getElementById('temp-range-val').textContent = data.target_min + '°C – ' + data.target_max + '°C';
                 }
 
-                // Update System Live Mode Status Badge
-                const notice = document.getElementById('system-notice');
-                const noticeText = document.getElementById('notice-text');
-                const badge = document.getElementById('system-badge');
-                const pulse = document.getElementById('pulse-dot');
+                // 2. Update Activity
+                const actElem = document.getElementById('activity-display');
+                actElem.textContent = data.activity_status.replace(/_/g, ' ');
+                actElem.className = 'activity-text color-' + data.activity_status;
+                document.getElementById('score-display').textContent = 
+                    data.activity_score !== undefined ? data.activity_score.toFixed(3) : '0.000';
 
+                // 3. Update Farmer Prescriptive Banner
+                const banner = document.getElementById('action-banner');
+                banner.className = 'action-banner severity-' + data.severity;
+                document.getElementById('action-title').innerHTML = `<span>${data.diagnosis.replace(/_/g, ' ')}</span>`;
+                document.getElementById('action-directive').textContent = data.action;
+
+                // 4. Update Spatial Huddling Bar
+                if (data.zones) {
+                    const heatPct = Math.round((data.zones.heat_center || 0.35) * 100);
+                    const midPct = Math.round((data.zones.comfort_mid || 0.45) * 100);
+                    const outerPct = Math.round((data.zones.outer_wall || 0.20) * 100);
+
+                    document.getElementById('bar-heat').style.width = heatPct + '%';
+                    document.getElementById('bar-mid').style.width = midPct + '%';
+                    document.getElementById('bar-outer').style.width = outerPct + '%';
+
+                    document.getElementById('val-heat').textContent = heatPct + '%';
+                    document.getElementById('val-mid').textContent = midPct + '%';
+                    document.getElementById('val-outer').textContent = outerPct + '%';
+                }
+                if (data.distribution_status) {
+                    document.getElementById('dist-status-text').textContent = data.distribution_status.replace(/_/g, ' ');
+                }
+
+                // 5. Update Status Badge
+                const badge = document.getElementById('system-badge');
                 if (data.is_live) {
                     badge.textContent = 'Live System Active';
                     badge.className = 'badge badge-live';
-                    notice.className = 'notice notice-live';
-                    noticeText.innerHTML = '<strong>Live Stream Connected:</strong> Processing real-time vision telemetry from <em>' + data.source + '</em>.';
-                    pulse.innerHTML = '<span style="color: #2e7d32;">● Live Telemetry</span>';
                 }
 
-                // Update Alerts dynamically
-                const alertContainer = document.getElementById('alert-container');
-                if (data.activity_status === 'LOW_ACTIVITY') {
-                    alertContainer.innerHTML = `
-                        <li>
-                            <span class="alert-badge alert-warning">WARNING</span>
-                            <strong>Unusual Flock Inactivity</strong>
-                            <p class="muted">Sustained lack of motion detected (${data.activity_score.toFixed(3)}). Check brooder heating element.</p>
-                        </li>
-                    `;
-                } else if (data.activity_status === 'HIGH_ACTIVITY_STAMPEDE') {
-                    alertContainer.innerHTML = `
-                        <li>
-                            <span class="alert-badge alert-danger">DANGER</span>
-                            <strong>Flock Agitation / Stampede Alert</strong>
-                            <p class="muted">Sudden sustained erratic flock movement detected (${data.activity_score.toFixed(3)}). Check coop perimeter.</p>
-                        </li>
-                    `;
-                } else if (data.activity_status === 'CAMERA_OFFLINE') {
-                    alertContainer.innerHTML = `
-                        <li>
-                            <span class="alert-badge alert-danger">OFFLINE</span>
-                            <strong>Camera Video Signal Lost</strong>
-                            <p class="muted">Camera stream unreachable. Check Wi-Fi connection and 5V supply.</p>
-                        </li>
-                    `;
-                } else {
-                    alertContainer.innerHTML = `
-                        <li>
-                            <span class="alert-badge alert-info">NORMAL</span>
-                            <strong>All Parameters Nominal</strong>
-                            <p class="muted">Flock moving naturally within comfort baseline.</p>
-                        </li>
-                    `;
+                if (data.timestamp) {
+                    document.getElementById('last-updated-text').textContent = data.timestamp;
                 }
-
-            } catch (err) {
-                // Server restart or temporary drop
-            }
+            } catch (err) {}
         }
 
-        // Start 1-second polling cycle
         setInterval(pollTelemetry, 1000);
     </script>
 </body>
