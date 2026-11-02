@@ -1,234 +1,234 @@
-from datetime import datetime
+"""PoultryGuard local prototype: explicit sources and independent freshness."""
+from collections import deque
+from datetime import datetime, timezone
+from math import isfinite
+from threading import RLock
+from time import monotonic
 from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
-
-# In-memory telemetry and brooder configuration state
-telemetry_state = {
-    # Vision Metrics
-    "activity_score": 0.0,
-    "activity_status": "NORMAL",
-    "distribution_status": "EVEN_DISTRIBUTION",
-    "huddling_ratio": 0.35,
-    "asymmetry_index": 0.10,
-    "zones": {"heat_center": 0.35, "comfort_mid": 0.45, "outer_wall": 0.20},
-    # Environmental & Hardware
-    "temperature": 33.0,
-    "chick_age_days": 3,
-    "timestamp": datetime.now().strftime("%d %b %Y, %H:%M:%S"),
-    "is_live": False,
-    "source": "Simulation",
-    "stream_url": "http://127.0.0.1:81/stream",
-}
-
-# Rolling 60-point historical telemetry buffer for trend charts
-telemetry_history = []
+LOCK = RLock()
+STALE_SECONDS = 30
+ACTIVITY = {'NORMAL', 'LOW_ACTIVITY', 'HIGH_ACTIVITY_STAMPEDE', 'CAMERA_OFFLINE'}
+DISTRIBUTION = {'EVEN_DISTRIBUTION', 'ASYMMETRIC_DRAFT_CLUSTER', 'HEAT_ZONE_HUDDLING', 'PERIMETER_AVOIDANCE'}
+VISION_FIELDS = {'activity_score', 'activity_status', 'distribution_status', 'huddling_ratio', 'asymmetry_index', 'zones'}
+state = {'temperature': None, 'activity_score': None, 'activity_status': None,
+         'distribution_status': None, 'huddling_ratio': None, 'asymmetry_index': None,
+         'zones': None, 'chick_age_days': 3, 'range_mode': 'test',
+         'test_min': 32.0, 'test_max': 35.0,
+         'temperature_received_at': None, 'vision_received_at': None,
+         'temperature_source': None, 'vision_source': None}
+# Each vision field has its own clock: partial posts cannot refresh old metrics.
+clocks = {}
+history = deque(maxlen=60)
 
 
-def get_target_temperature_range(age_days):
-    """
-    Returns (min_temp, max_temp) target based on chick age in days.
-    Calibrated against Aviagen Ross 308 & Cobb500 Broiler Management Guides.
-    """
-    if age_days <= 2:
-        return 33.0, 34.5  # Days 1-2: Day-Old Chicks (DOC)
-    elif age_days <= 7:
-        return 31.0, 33.0  # Days 3-7: Week 1 Early Brooding
-    elif age_days <= 14:
-        return 29.0, 31.0  # Days 8-14: Week 2 Feathering
-    else:
-        return 26.0, 28.0  # Days 15-21: Week 3 Grower Stage
+def utc_now():
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
-def evaluate_brooder_condition():
-    """
-    Translates raw CV and sensor measurements into actionable farmer advice.
-    Returns: (diagnosis_code, farmer_action_message, severity_level)
-    """
-    temp = telemetry_state["temperature"]
-    act_status = telemetry_state["activity_status"]
-    dist_status = telemetry_state["distribution_status"]
-    huddle = telemetry_state["huddling_ratio"]
-    asym = telemetry_state.get("asymmetry_index", 0.0)
-    age = telemetry_state["chick_age_days"]
+def number(value, name, lower=None, upper=None):
+    if type(value) not in (int, float) or not isfinite(value):
+        raise ValueError(f'{name} must be a finite number.')
+    if lower is not None and value < lower or upper is not None and value > upper:
+        raise ValueError(f'{name} is outside the accepted range.')
+    return float(value)
 
-    target_min, target_max = get_target_temperature_range(age)
 
-    # 1. Camera Offline Safety Guard
-    if act_status == "CAMERA_OFFLINE":
-        return (
-            "CAMERA_OFFLINE",
-            "Video stream lost. Inspect ESP32-CAM power connection and local Wi-Fi router.",
-            "danger",
-        )
+def body():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        raise ValueError('Send a non-empty JSON object.')
+    return data
 
-    # 2. Critical Agitation / Stampede
-    if act_status == "HIGH_ACTIVITY_STAMPEDE":
-        return (
-            "PANIC_STAMPEDE",
-            "Erratic flock agitation detected! Inspect coop immediately for predators, rats, or structural disturbances.",
-            "danger",
-        )
 
-    # 3. Asymmetric Draft Detection (Aviagen/Cobb Canonical Pattern 4)
-    if asym >= 0.48 or dist_status == "ASYMMETRIC_DRAFT_CLUSTER":
-        return (
-            "DRAFT_LEAK_DETECTED",
-            "Asymmetric flock clustering detected (Chicks pushed off-center). Inspect curtains or wall seams on the windward side for cold air leaks.",
-            "warning",
-        )
+def freshness(field):
+    if field not in clocks:
+        return 'missing'
+    return 'stale' if monotonic() - clocks[field] > STALE_SECONDS else 'fresh'
 
-    # 4. Cold Stress / Excessive Huddling
-    if huddle >= 0.60 or dist_status == "HEAT_ZONE_HUDDLING":
-        if temp < target_min:
-            return (
-                "COLD_STRESS_HUDDLING",
-                f"Chicks are freezing and clumping under heat lamp (Temp: {temp:.1f}°C < {target_min}°C). Lower heat lamp by 10cm or close side curtains.",
-                "warning",
-            )
+
+def target_range():
+    if state['range_mode'] == 'test':
+        return state['test_min'], state['test_max']
+    age = state['chick_age_days']
+    # Preserved from partner's prototype, NOT validated husbandry guidance.
+    if age <= 2:
+        return 33.0, 34.5
+    if age <= 7:
+        return 31.0, 33.0
+    if age <= 14:
+        return 29.0, 31.0
+    if age <= 21:
+        return 26.0, 28.0
+    return None, None
+
+
+def snapshot():
+    result = dict(state)
+    low, high = target_range()
+    temp_freshness = freshness('temperature')
+    status = 'Waiting for data'
+    alerts = []
+    if temp_freshness == 'stale':
+        status = 'Reading stale'
+        alerts.append({'code': 'TEMPERATURE_STALE', 'message': 'Temperature updates stopped. Check the data connection.', 'severity': 'warning'})
+    elif temp_freshness == 'fresh':
+        if low is None:
+            status = 'Range not configured'
+        elif state['temperature'] < low:
+            status = 'Too cold'
+            alerts.append({'code': 'TOO_COLD', 'message': 'Temperature is below the configured range. Verify the reading and inspect the brooder.', 'severity': 'cold'})
+        elif state['temperature'] > high:
+            status = 'Too hot'
+            alerts.append({'code': 'TOO_HOT', 'message': 'Temperature is above the configured range. Verify the reading and inspect the brooder.', 'severity': 'danger'})
         else:
-            return (
-                "HUDDLING_DRAFT_RISK",
-                f"Chicks are clumping under lamp despite {temp:.1f}°C air reading. Check for cold floor drafts or wet bedding.",
-                "warning",
-            )
-
-    # 5. Heat Stress / Perimeter Avoidance
-    if dist_status == "PERIMETER_AVOIDANCE" or (temp > target_max and huddle < 0.20):
-        return (
-            "HEAT_STRESS_AVOIDANCE",
-            f"Chicks are overheating and fleeing heat zone toward walls (Temp: {temp:.1f}°C > {target_max}°C). Raise heat lamp or increase ventilation.",
-            "danger",
-        )
-
-    # 6. Sustained Lethargy / Torpor
-    if act_status == "LOW_ACTIVITY":
-        return (
-            "LETHARGY_DEHYDRATION",
-            "Sustained flock inactivity. Inspect water fonts for dry blockages and check for chick weakness.",
-            "warning",
-        )
-
-    # 7. Optimal Brooder Comfort
-    return (
-        "COMFORT_OPTIMAL",
-        f"Optimal brooding conditions for Day {age} chicks. Birds are active, feeding, and dispersed comfortably.",
-        "normal",
-    )
+            status = 'Within test range' if state['range_mode'] == 'test' else 'Within provisional range'
+    # Vision observations never suppress temperature alerts or establish causes.
+    if freshness('activity_status') == 'fresh':
+        messages = {
+            'CAMERA_OFFLINE': 'Vision program reports camera offline. Check the camera connection.',
+            'LOW_ACTIVITY': 'Low activity reported. Inspect the flock; cause and duration are unconfirmed.',
+            'HIGH_ACTIVITY_STAMPEDE': 'High activity reported. Inspect the flock promptly.'}
+        activity = state['activity_status']
+        if activity in messages:
+            alerts.append({'code': activity, 'message': messages[activity], 'severity': 'warning'})
+    if freshness('distribution_status') == 'fresh' and state['distribution_status'] != 'EVEN_DISTRIBUTION':
+        alerts.append({'code': 'DISTRIBUTION_OBSERVATION', 'message': 'Unusual distribution reported. Inspect the flock; the cause is unconfirmed.', 'severity': 'warning'})
+    field_freshness = {key: freshness(key) for key in VISION_FIELDS}
+    # Clear obsolete metrics in API responses; keep last temperature with stale label.
+    for key, value in field_freshness.items():
+        if value != 'fresh':
+            result[key] = None
+    sources = [state[key] for key in ('temperature_source', 'vision_source') if state[key]]
+    mode = 'Waiting for data' if not sources else 'Simulation' if set(sources) == {'simulated'} else 'Mixed sources' if 'simulated' in sources else 'Reported hardware/CV data'
+    result.update(target_min=low, target_max=high, temperature_status=status,
+                  temperature_freshness=temp_freshness, field_freshness=field_freshness,
+                  vision_freshness=freshness('vision'), alerts=alerts, mode=mode,
+                  stale_after_seconds=STALE_SECONDS)
+    return result
 
 
-@app.route("/")
+@app.errorhandler(ValueError)
+def invalid(error):
+    return jsonify(error=str(error)), 400
+
+
+@app.get('/')
 def home():
-    diagnosis, action, severity = evaluate_brooder_condition()
-    target_min, target_max = get_target_temperature_range(telemetry_state["chick_age_days"])
-
-    return render_template(
-        "index.html",
-        temperature=telemetry_state["temperature"],
-        target_min=target_min,
-        target_max=target_max,
-        chick_age_days=telemetry_state["chick_age_days"],
-        activity=telemetry_state["activity_status"],
-        activity_score=telemetry_state["activity_score"],
-        distribution_status=telemetry_state["distribution_status"],
-        huddling_ratio=telemetry_state["huddling_ratio"],
-        zones=telemetry_state["zones"],
-        diagnosis=diagnosis,
-        action=action,
-        severity=severity,
-        is_live=telemetry_state["is_live"],
-        stream_url=telemetry_state["stream_url"],
-        updated_at=telemetry_state["timestamp"],
-    )
+    return render_template('index.html')
 
 
-@app.route("/api/telemetry", methods=["GET"])
+@app.get('/api/telemetry')
 def get_telemetry():
-    """Returns current telemetry, diagnosis, and prescriptive actions."""
-    diagnosis, action, severity = evaluate_brooder_condition()
-    target_min, target_max = get_target_temperature_range(telemetry_state["chick_age_days"])
-
-    payload = dict(telemetry_state)
-    payload.update({
-        "diagnosis": diagnosis,
-        "action": action,
-        "severity": severity,
-        "target_min": target_min,
-        "target_max": target_max,
-    })
-    return jsonify(payload)
+    with LOCK:
+        return jsonify(snapshot())
 
 
-@app.route("/api/telemetry", methods=["POST"])
+def receive(data, temperature_only=False):
+    allowed = {'temperature', 'temperature_c', 'source', 'timestamp'} | (set() if temperature_only else VISION_FIELDS)
+    if set(data) - allowed:
+        raise ValueError('Unknown fields: ' + ', '.join(sorted(set(data) - allowed)))
+    if 'temperature' in data and 'temperature_c' in data:
+        raise ValueError('Send temperature or temperature_c, not both.')
+    updates = {}
+    for key, value in data.items():
+        if key in {'temperature', 'temperature_c'}:
+            updates['temperature'] = number(value, key, -55, 125)
+        elif key in {'activity_score', 'huddling_ratio', 'asymmetry_index'}:
+            updates[key] = number(value, key, 0, 1)
+        elif key in {'activity_status', 'distribution_status'}:
+            options = ACTIVITY if key == 'activity_status' else DISTRIBUTION
+            if not isinstance(value, str) or value not in options:
+                raise ValueError(f'Invalid {key}.')
+            updates[key] = value
+        elif key == 'zones':
+            keys = {'heat_center', 'comfort_mid', 'outer_wall'}
+            if not isinstance(value, dict) or set(value) != keys:
+                raise ValueError('zones must contain heat_center, comfort_mid and outer_wall.')
+            zones = {k: number(v, 'zones.' + k, 0, 1) for k, v in value.items()}
+            if abs(sum(zones.values()) - 1) > 0.01:
+                raise ValueError('Zone proportions must sum to 1, within 0.01.')
+            updates[key] = zones
+    if not updates:
+        raise ValueError('No telemetry fields supplied.')
+    source = data.get('source', 'simulated')
+    if not isinstance(source, str) or source not in {'simulated', 'sensor', 'cv'}:
+        raise ValueError('source must be simulated, sensor or cv.')
+    if source == 'cv' and 'temperature' in updates or source == 'sensor' and VISION_FIELDS & updates.keys():
+        raise ValueError('Use separate sensor and CV requests for their respective fields.')
+    if 'timestamp' in data:
+        timestamp = data['timestamp']
+        if not isinstance(timestamp, str):
+            raise ValueError('timestamp must be an ISO 8601 string.')
+        try:
+            datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+        except ValueError:
+            raise ValueError('Invalid timestamp.')
+    # All validation finishes before state is mutated.
+    with LOCK:
+        now, tick = utc_now(), monotonic()
+        state.update(updates)
+        for field in updates:
+            clocks[field] = tick
+        if 'temperature' in updates:
+            state.update(temperature_received_at=now, temperature_source=source)
+        if VISION_FIELDS & updates.keys():
+            state.update(vision_received_at=now, vision_source=source)
+            clocks['vision'] = tick
+        result = snapshot()
+        history.append({'received_at': now, 'source': source, 'fields': updates,
+                        'temperature_status': result['temperature_status']})
+        return jsonify(result)
+
+
+@app.post('/api/telemetry')
 def post_telemetry():
-    """Receives JSON telemetry from poultryguard_cv.py or ESP32."""
-    data = request.get_json(silent=True) or {}
-
-    if "activity_score" in data:
-        telemetry_state["activity_score"] = float(data["activity_score"])
-    if "activity_status" in data:
-        telemetry_state["activity_status"] = str(data["activity_status"])
-    if "distribution_status" in data:
-        telemetry_state["distribution_status"] = str(data["distribution_status"])
-    if "huddling_ratio" in data:
-        telemetry_state["huddling_ratio"] = float(data["huddling_ratio"])
-    if "asymmetry_index" in data:
-        telemetry_state["asymmetry_index"] = float(data["asymmetry_index"])
-    if "zones" in data and isinstance(data["zones"], dict):
-        telemetry_state["zones"] = data["zones"]
-    if "temperature" in data:
-        telemetry_state["temperature"] = float(data["temperature"])
-
-    raw_ts = data.get("timestamp")
-    try:
-        dt = datetime.fromisoformat(raw_ts) if raw_ts else datetime.now()
-        telemetry_state["timestamp"] = dt.strftime("%d %b %Y, %H:%M:%S")
-    except Exception:
-        telemetry_state["timestamp"] = datetime.now().strftime("%d %b %Y, %H:%M:%S")
-
-    telemetry_state["is_live"] = True
-    telemetry_state["source"] = "Top-Down CV Engine"
-
-    diagnosis, action, severity = evaluate_brooder_condition()
-
-    # Append to rolling 60-point history buffer
-    telemetry_history.append({
-        "timestamp": telemetry_state["timestamp"],
-        "temperature": telemetry_state["temperature"],
-        "activity_score": telemetry_state["activity_score"],
-        "huddling_ratio": telemetry_state["huddling_ratio"],
-        "asymmetry_index": telemetry_state["asymmetry_index"],
-        "diagnosis": diagnosis,
-        "severity": severity,
-    })
-    if len(telemetry_history) > 60:
-        telemetry_history.pop(0)
-
-    return jsonify({
-        "status": "success",
-        "diagnosis": diagnosis,
-        "action": action,
-        "severity": severity,
-    })
+    return receive(body())
 
 
-@app.route("/api/history", methods=["GET"])
+@app.route('/api/temperature', methods=['GET', 'POST'])
+def temperature_api():
+    if request.method == 'POST':
+        return receive(body(), temperature_only=True)
+    with LOCK:
+        result = snapshot()
+        return jsonify(temperature_c=result['temperature'], source=result['temperature_source'],
+                       received_at=result['temperature_received_at'], status=result['temperature_status'],
+                       freshness=result['temperature_freshness'])
+
+
+@app.post('/api/settings')
+def settings():
+    data = body()
+    if set(data) - {'chick_age_days', 'range_mode', 'test_min', 'test_max'}:
+        raise ValueError('Unsupported settings field. Send readings to the telemetry API.')
+    with LOCK:
+        candidate = dict(state)
+        if 'chick_age_days' in data:
+            age = data['chick_age_days']
+            if type(age) is not int or not 1 <= age <= 365:
+                raise ValueError('chick_age_days must be an integer from 1 to 365.')
+            candidate['chick_age_days'] = age
+        if 'range_mode' in data:
+            if data['range_mode'] not in ('test', 'provisional_age'):
+                raise ValueError('Invalid range_mode.')
+            candidate['range_mode'] = data['range_mode']
+        for field in ('test_min', 'test_max'):
+            if field in data:
+                candidate[field] = number(data[field], field, -55, 125)
+        if candidate['test_min'] >= candidate['test_max']:
+            raise ValueError('test_min must be below test_max.')
+        state.update(candidate)
+        return jsonify(snapshot())
+
+
+@app.get('/api/history')
 def get_history():
-    """Returns rolling 60-point telemetry history for dashboard charts."""
-    return jsonify({"history": telemetry_history})
+    with LOCK:
+        return jsonify(history=list(history))
 
 
-@app.route("/api/settings", methods=["POST"])
-def update_settings():
-    """Updates brooding parameters (e.g. chick age in days)."""
-    data = request.get_json(silent=True) or {}
-    if "chick_age_days" in data:
-        telemetry_state["chick_age_days"] = max(1, int(data["chick_age_days"]))
-    if "temperature" in data:
-        telemetry_state["temperature"] = float(data["temperature"])
-
-    return jsonify({"status": "success", "state": telemetry_state})
-
-
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=True)
+if __name__ == '__main__':
+    # Local development only. No debug server exposed to the network.
+    app.run(host='127.0.0.1', port=5000, debug=True)
