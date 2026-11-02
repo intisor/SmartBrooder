@@ -222,200 +222,84 @@
             header { flex-direction: column; align-items: flex-start; }
             .controls-card { flex-direction: column; align-items: flex-start; }
         }
-    </style>
+    
+.status-hot {color:#b42318}.status-cold {color:#175cd3}.status-normal {color:#18733c}
+.status-neutral {color:#617168}.notice {padding:14px;background:#fff3d6;border-radius:12px;margin-bottom:20px}
+input,button {padding:8px;border:1px solid #c7d4cb;border-radius:8px}button{cursor:pointer}
+.error{color:#b42318}.alert-item{padding:12px;border-left:4px solid #c98513;margin:8px 0;background:#fffbeb}
+.alert-item.cold{border-color:#175cd3}.alert-item.danger{border-color:#b42318}
+</style>
 </head>
 
-<body>
-    <main>
-        <header>
-            <div>
-                <h1>PoultryGuard V1</h1>
-                <p class="muted">Intelligent Top-Down Brooder Monitor & Flock Comfort Advisor</p>
-            </div>
-            <span id="system-badge" class="badge">Simulation Mode</span>
-        </header>
-
-        <!-- Dynamic Farmer Prescriptive Banner -->
-        <section id="action-banner" class="action-banner severity-{{ severity }}">
-            <div id="action-title" class="action-title">
-                <span>{{ diagnosis.replace('_', ' ') }}</span>
-            </div>
-            <div id="action-directive" class="action-directive">
-                {{ action }}
-            </div>
-        </section>
-
-        <!-- Brooder Age & Target Settings Bar -->
-        <section class="controls-card">
-            <div class="select-group">
-                <label for="age-select">Flock Growth Stage:</label>
-                <select id="age-select" onchange="updateFlockAge(this.value)">
-                    <option value="3" {% if chick_age_days <= 7 %}selected{% endif %}>Week 1: Day-Old Chicks (Target: 32°C - 34.5°C)</option>
-                    <option value="10" {% if chick_age_days > 7 and chick_age_days <= 14 %}selected{% endif %}>Week 2: Feathering (Target: 29°C - 31.5°C)</option>
-                    <option value="17" {% if chick_age_days > 14 %}selected{% endif %}>Week 3+: Active Growers (Target: 26°C - 28.5°C)</option>
-                </select>
-            </div>
-            <div class="muted">
-                Camera Perspective: <strong>Overhead (Top-Down)</strong>
-            </div>
-        </section>
-
-        <section class="grid" aria-label="Sensor and Vision Overview">
-            <!-- Temperature Card -->
-            <article class="card">
-                <h2>Brooder Temperature</h2>
-                <p id="temp-display" class="reading">{{ "%.1f"|format(temperature) }}°C</p>
-                <p id="temp-target-text" class="muted">
-                    Target range: <strong id="temp-range-val">{{ target_min }}°C – {{ target_max }}°C</strong>
-                </p>
-                <small style="color: #6a7c71;">Sensor: DS18B20 1-Wire Probe (GPIO 14/21)</small>
-            </article>
-
-            <!-- Flock Activity & Movement Card -->
-            <article class="card">
-                <h2>Flock Activity Score</h2>
-                <p id="activity-display" class="activity-text color-{{ activity }}">{{ activity.replace('_', ' ') }}</p>
-                <p class="muted">
-                    Activity Index: <strong id="score-display">{{ "%.3f"|format(activity_score) }}</strong> (Filtered for sleep cycles)
-                </p>
-                <small style="color: #6a7c71;">Detection: MOG2 temporal hysteresis filter</small>
-            </article>
-        </section>
-
-        <section class="grid">
-            <!-- Camera Stream Card -->
-            <article class="card">
-                <h2>Top-Down Brooder Stream</h2>
-                <div class="camera-container">
-                    <img id="live-stream-img"
-                         class="camera-stream"
-                         src="{{ stream_url }}"
-                         alt="Top-Down Brooder Camera Stream"
-                         onload="handleStreamLoaded()"
-                         onerror="handleStreamError()" />
-
-                    <div id="camera-fallback" style="padding: 24px; text-align: center;">
-                        <p><strong>Top-Down Stream Awaiting Connection</strong></p>
-                        <p class="muted">Listening for ESP32-CAM MJPEG stream at <code>{{ stream_url }}</code></p>
-                        <small style="color: #888;">Start <code>mock_esp32_stream.py</code> or connect ESP32-S3</small>
-                    </div>
-                </div>
-            </article>
-
-            <!-- Spatial Distribution / Huddling Card -->
-            <article class="card">
-                <h2>Spatial Distribution (Huddling)</h2>
-                <p id="dist-status-text" style="font-size: 18px; font-weight: 700; margin-bottom: 6px;">
-                    {{ distribution_status.replace('_', ' ') }}
-                </p>
-
-                <!-- 3-Segment Proportional Zone Bar -->
-                <div class="distribution-bar">
-                    <div id="bar-heat" class="bar-heat" style="width: {{ (zones.heat_center * 100)|int }}%;"></div>
-                    <div id="bar-mid" class="bar-mid" style="width: {{ (zones.comfort_mid * 100)|int }}%;"></div>
-                    <div id="bar-outer" class="bar-outer" style="width: {{ (zones.outer_wall * 100)|int }}%;"></div>
-                </div>
-
-                <div class="dist-legend">
-                    <span>🔥 Heat Zone: <strong id="val-heat">{{ (zones.heat_center * 100)|int }}%</strong></span>
-                    <span>🌱 Feeding: <strong id="val-mid">{{ (zones.comfort_mid * 100)|int }}%</strong></span>
-                    <span>🚪 Wall: <strong id="val-outer">{{ (zones.outer_wall * 100)|int }}%</strong></span>
-                </div>
-
-                <p class="muted" style="margin-top: 14px; font-size: 13px;">
-                    <em>Huddling > 60% indicates chicks are cold and clumping. Wall concentration > 50% indicates chicks are avoiding excess heat.</em>
-                </p>
-            </article>
-        </section>
-
-        <footer class="muted">
-            Telemetry synchronized: <span id="last-updated-text">{{ updated_at }}</span>
-            <br>
-            Team Ebenezer · BUILD NIGERIA 2026 · Intisor & Oluwatunmise
-        </footer>
-    </main>
-
-    <script>
-        function handleStreamLoaded() {
-            document.getElementById('live-stream-img').style.display = 'block';
-            document.getElementById('camera-fallback').style.display = 'none';
-        }
-
-        function handleStreamError() {
-            document.getElementById('live-stream-img').style.display = 'none';
-            document.getElementById('camera-fallback').style.display = 'block';
-        }
-
-        async function updateFlockAge(ageDays) {
-            try {
-                await fetch('/api/settings', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({ chick_age_days: parseInt(ageDays) })
-                });
-                pollTelemetry();
-            } catch (err) {}
-        }
-
-        async function pollTelemetry() {
-            try {
-                const res = await fetch('/api/telemetry');
-                if (!res.ok) return;
-                const data = await res.json();
-
-                // 1. Update Temperature
-                if (data.temperature !== undefined) {
-                    document.getElementById('temp-display').textContent = data.temperature.toFixed(1) + '°C';
-                }
-                if (data.target_min && data.target_max) {
-                    document.getElementById('temp-range-val').textContent = data.target_min + '°C – ' + data.target_max + '°C';
-                }
-
-                // 2. Update Activity
-                const actElem = document.getElementById('activity-display');
-                actElem.textContent = data.activity_status.replace(/_/g, ' ');
-                actElem.className = 'activity-text color-' + data.activity_status;
-                document.getElementById('score-display').textContent = 
-                    data.activity_score !== undefined ? data.activity_score.toFixed(3) : '0.000';
-
-                // 3. Update Farmer Prescriptive Banner
-                const banner = document.getElementById('action-banner');
-                banner.className = 'action-banner severity-' + data.severity;
-                document.getElementById('action-title').innerHTML = `<span>${data.diagnosis.replace(/_/g, ' ')}</span>`;
-                document.getElementById('action-directive').textContent = data.action;
-
-                // 4. Update Spatial Huddling Bar
-                if (data.zones) {
-                    const heatPct = Math.round((data.zones.heat_center || 0.35) * 100);
-                    const midPct = Math.round((data.zones.comfort_mid || 0.45) * 100);
-                    const outerPct = Math.round((data.zones.outer_wall || 0.20) * 100);
-
-                    document.getElementById('bar-heat').style.width = heatPct + '%';
-                    document.getElementById('bar-mid').style.width = midPct + '%';
-                    document.getElementById('bar-outer').style.width = outerPct + '%';
-
-                    document.getElementById('val-heat').textContent = heatPct + '%';
-                    document.getElementById('val-mid').textContent = midPct + '%';
-                    document.getElementById('val-outer').textContent = outerPct + '%';
-                }
-                if (data.distribution_status) {
-                    document.getElementById('dist-status-text').textContent = data.distribution_status.replace(/_/g, ' ');
-                }
-
-                // 5. Update Status Badge
-                const badge = document.getElementById('system-badge');
-                if (data.is_live) {
-                    badge.textContent = 'Live System Active';
-                    badge.className = 'badge badge-live';
-                }
-
-                if (data.timestamp) {
-                    document.getElementById('last-updated-text').textContent = data.timestamp;
-                }
-            } catch (err) {}
-        }
-
-        setInterval(pollTelemetry, 1000);
-    </script>
-</body>
-</html>
+<body><main>
+<header><div><h1>PoultryGuard V1</h1><p class="muted">Temperature and flock monitoring prototype</p></div><span id="system-badge" class="badge">Waiting for data</span></header>
+<div class="notice">Prototype: sources are reported by the sender. Simulated data is not a measurement. Age-based ranges and vision observations are provisional and require validation.</div>
+<p id="connection" role="status">Connecting to dashboard server…</p>
+<section class="controls-card"><form id="settings-form">
+<label>Chick age (days) <input id="age" type="number" min="1" max="365" value="3" required></label>
+<label>Range mode <select id="range-mode"><option value="test">Software test limits</option><option value="provisional_age">Provisional age-based range</option></select></label>
+<label>Test minimum °C <input id="minimum" type="number" step="any" value="32" required></label>
+<label>Test maximum °C <input id="maximum" type="number" step="any" value="35" required></label>
+<button type="submit">Save settings</button><p id="settings-message" role="status"></p>
+</form></section>
+<section class="grid"><article class="card"><h2>Brooder temperature</h2><p id="temp-display" class="reading status-neutral">—</p><strong id="temp-status">Waiting for data</strong><p id="temp-target" class="muted"></p><p id="temp-meta" class="muted"></p></article>
+<article class="card"><h2>Flock activity</h2><p id="activity-display" class="activity-text">Not connected</p><p id="score-display" class="muted"></p><p id="vision-meta" class="muted"></p><p class="muted">Observations do not establish a cause or confirm feeding or comfort.</p></article></section>
+<section class="card" aria-live="polite"><h2>Current alerts</h2><div id="alerts">Waiting for data.</div></section><br>
+<section class="grid"><article class="card"><h2>Camera stream</h2><form id="stream-form"><label>Camera or mock stream URL <input id="stream-url" type="url" placeholder="http://BOARD-IP:81/stream" required></label><button type="submit">Connect stream</button><button id="disconnect" type="button">Disconnect</button></form><p id="camera-state" role="status">Camera not connected</p><div class="camera-container"><img id="live-stream-img" class="camera-stream" alt="Brooder camera stream"></div><p class="muted">Stream connection is separate from telemetry. A mock stream is not evidence of a live camera.</p></article>
+<article class="card"><h2>Reported distribution</h2><p id="dist-status-text">Not connected</p><div class="distribution-bar"><div id="bar-heat" class="bar-heat"></div><div id="bar-mid" class="bar-mid"></div><div id="bar-outer" class="bar-outer"></div></div><p id="zone-values" class="muted">No current zone data.</p><p id="vision-metrics" class="muted"></p></article></section>
+<footer class="muted">Team Ebenezer · Build Nigeria 2026 · Intisor &amp; Oluwatunmise<br>Readings and history are stored in memory and cleared on server restart. Data becomes stale after 30 seconds.</footer></main>
+<script>
+const el=id=>document.getElementById(id);
+const human=value=>value ? value.replace(/_/g,' ') : 'Not connected';
+let initial=true;
+async function sendSettings(event){
+ event.preventDefault();
+ try {
+  const response=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chick_age_days:Number(el('age').value),range_mode:el('range-mode').value,test_min:Number(el('minimum').value),test_max:Number(el('maximum').value)})});
+  const data=await response.json();if(!response.ok)throw Error(data.error||'Settings rejected');
+  el('settings-message').textContent='Settings saved.';
+ }catch(error){el('settings-message').textContent=error.message;}
+}
+el('settings-form').addEventListener('submit',sendSettings);
+function show(data){
+ el('system-badge').textContent=data.mode;
+ el('system-badge').className='badge';
+ const status=data.temperature_status;
+ const color=status==='Too hot'?'status-hot':status==='Too cold'?'status-cold':status.startsWith('Within')?'status-normal':'status-neutral';
+ el('temp-display').textContent=data.temperature===null?'—':data.temperature.toFixed(1)+'°C';
+ el('temp-display').className='reading '+color;
+ el('temp-status').textContent=status;el('temp-status').className=color;
+ el('temp-target').textContent=data.target_min===null?'No provisional range configured for this age.':(data.range_mode==='test'?'Software test limits: ':'Provisional range: ')+data.target_min+'–'+data.target_max+'°C';
+ el('temp-meta').textContent='Source: '+(data.temperature_source||'none')+' · '+data.temperature_freshness+' · Received: '+(data.temperature_received_at||'never');
+ el('activity-display').textContent=human(data.activity_status);
+ el('activity-display').className='activity-text color-'+(data.activity_status||'CAMERA_OFFLINE');
+ el('score-display').textContent='Activity score: '+(data.activity_score===null?'unavailable':data.activity_score.toFixed(3));
+ el('vision-meta').textContent='Source: '+(data.vision_source||'none')+' · '+data.vision_freshness+' · Received: '+(data.vision_received_at||'never');
+ el('dist-status-text').textContent=human(data.distribution_status);
+ const zones=data.zones;
+ for(const [key,id] of [['heat_center','bar-heat'],['comfort_mid','bar-mid'],['outer_wall','bar-outer']])el(id).style.width=zones?zones[key]*100+'%':'0%';
+ el('zone-values').textContent=zones?'Heat zone: '+Math.round(zones.heat_center*100)+'% · Middle: '+Math.round(zones.comfort_mid*100)+'% · Wall: '+Math.round(zones.outer_wall*100)+'%':'No current zone data.';
+ el('vision-metrics').textContent='Huddling ratio: '+(data.huddling_ratio??'unavailable')+' · Asymmetry index: '+(data.asymmetry_index??'unavailable');
+ el('alerts').replaceChildren();
+ for(const alert of data.alerts){const item=document.createElement('p');item.className='alert-item '+alert.severity;item.textContent=alert.message;el('alerts').append(item);}
+ if(!data.alerts.length)el('alerts').textContent=status.startsWith('Within')?'No configured rule currently triggered. This does not confirm flock health.':'No current warning available; check data availability and configured range.';
+ if(initial){el('age').value=data.chick_age_days;el('range-mode').value=data.range_mode;el('minimum').value=data.test_min;el('maximum').value=data.test_max;initial=false;}
+}
+async function poll(){
+ try{
+  const response=await fetch('/api/telemetry',{cache:'no-store',signal:AbortSignal.timeout(4000)});
+  if(!response.ok)throw Error('HTTP '+response.status);
+  show(await response.json());el('connection').textContent='Dashboard server connected';el('connection').className='muted';
+ }catch(error){
+  el('connection').textContent='Dashboard server unavailable. Displayed values may be outdated.';el('connection').className='error';
+  el('system-badge').textContent='Dashboard disconnected';el('temp-display').className='reading status-neutral';el('temp-status').textContent='Connection lost — reading not current';
+ }finally{setTimeout(poll,1000);}
+}
+const image=el('live-stream-img');let streamTimer;
+function cameraFailure(){clearTimeout(streamTimer);image.style.display='none';el('camera-state').textContent='Stream unavailable or failed to load. Reconnect to retry.';}
+image.addEventListener('load',()=>{clearTimeout(streamTimer);image.style.display='block';el('camera-state').textContent='Stream loaded (camera or mock).';});
+image.addEventListener('error',cameraFailure);
+el('stream-form').addEventListener('submit',event=>{event.preventDefault();const url=new URL(el('stream-url').value);if(!['http:','https:'].includes(url.protocol))return;clearTimeout(streamTimer);image.style.display='block';el('camera-state').textContent='Connecting stream…';image.src=url.href;streamTimer=setTimeout(cameraFailure,10000);});
+el('disconnect').addEventListener('click',()=>{clearTimeout(streamTimer);image.removeAttribute('src');image.style.display='none';el('camera-state').textContent='Camera disconnected';});
+poll();
+</script></body></html>
