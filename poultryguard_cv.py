@@ -93,9 +93,11 @@ def main():
         offline_payload = {
             "activity_score": 0.0,
             "activity_status": "CAMERA_OFFLINE",
-            "distribution_status": "UNKNOWN",
+            "distribution_status": "EVEN_DISTRIBUTION",
             "huddling_ratio": 0.0,
-            "zones": {"heat_center": 0.0, "comfort_mid": 0.0, "outer_wall": 0.0},
+            "asymmetry_index": 0.0,
+            "zones": {"heat_center": 0.0, "comfort_mid": 0.0, "outer_wall": 1.0},
+            "source": "cv",
             "timestamp": datetime.now().isoformat(),
         }
         print(json.dumps(offline_payload), flush=True)
@@ -133,10 +135,11 @@ def main():
             offline_payload = {
                 "activity_score": 0.0,
                 "activity_status": "CAMERA_OFFLINE",
-                "distribution_status": "UNKNOWN",
+                "distribution_status": "EVEN_DISTRIBUTION",
                 "huddling_ratio": 0.0,
                 "asymmetry_index": 0.0,
-                "zones": {"heat_center": 0.0, "comfort_mid": 0.0, "outer_wall": 0.0},
+                "zones": {"heat_center": 0.0, "comfort_mid": 0.0, "outer_wall": 1.0},
+                "source": "cv",
                 "timestamp": datetime.now().isoformat(),
             }
             print(json.dumps(offline_payload), flush=True)
@@ -200,7 +203,7 @@ def main():
         if total_fg > 10:
             heat_ratio = round(fg_heat / total_fg, 2)
             mid_ratio = round(fg_mid / total_fg, 2)
-            outer_ratio = round(fg_outer / total_fg, 2)
+            outer_ratio = round(max(0.0, 1.0 - heat_ratio - mid_ratio), 2)
         else:
             # Baseline resting distribution
             heat_ratio, mid_ratio, outer_ratio = 0.35, 0.45, 0.20
@@ -263,6 +266,7 @@ def main():
                     "comfort_mid": mid_ratio,
                     "outer_wall": outer_ratio,
                 },
+                "source": "cv",
                 "timestamp": datetime.now().isoformat(),
             }
             print(json.dumps(payload), flush=True)
