@@ -1,47 +1,61 @@
-# PoultryGuard — Week 2 Software Tests
+# PoultryGuard — Milestone 1 Test Record
 
-Test date: 2 November 2026
+Updated: 4 November 2026
+Team: Ebenezer
 Tester: Oluwatunmise
-Mode: Simulated data; no sensor connected
+
+## Scope
+
+Dashboard, temperature API, and ESP32-to-Flask communication
+using simulated temperature data.
+
+This record does not establish completion of the team's
+camera-streaming or real-temperature hardware demonstration.
+
+## Test Setup
+
+- ESP32-S3 N16R8 connected through USB-UART.
+- PlatformIO with the Arduino framework.
+- Flask dashboard running on a Windows laptop.
+- ESP32 and laptop connected to the same Wi-Fi network.
+- No DS18B20 connected during these tests.
 
 ## Implemented
 
-- GET/POST temperature endpoint: /api/temperature
-- Incoming numeric temperature validation
-- Server-generated UTC receipt timestamp
-- Latest temperature displayed after refreshing the dashboard
-- Temperature status and current warning
-- Red for too hot, blue for too cold, green for within test range
+- Temperature API with numeric input validation.
+- Automatic dashboard updates.
+- Independent temperature and vision freshness tracking.
+- Red hot warnings and blue cold warnings.
+- Stale-temperature warning after 30 seconds without updates.
+- Automatic dashboard recovery when readings resume.
+- Receipt timestamps displayed in West Africa Time.
+- Rolling in-memory history of up to 60 telemetry updates.
+- Simulated readings explicitly labelled.
 
-## Software Test Limits
+## Software Test Configuration
 
 Lower limit: 32°C
 Upper limit: 35°C
 Both boundaries are included in the accepted range.
 
-These limits are for software testing, not age-based recommendations.
+These are software test limits, not validated age-based
+brooding recommendations.
 
-## Results
+## Dashboard and API Results
 
-| Input | Expected result | Result |
+| Test | Expected behaviour | Result |
 |---|---|---|
 | 32°C | Within test range | Passed |
 | 35°C | Within test range | Passed |
-| "hot" | HTTP 400; previous reading preserved | Passed |
-| Missing temperature | HTTP 400; previous reading preserved | Passed |
+| 36°C | Red Too hot status and warning | Passed |
+| 30°C | Blue Too cold status and warning | Passed |
+| Text instead of temperature | Request rejected; previous valid reading preserved | Passed |
+| Missing temperature | Request rejected; previous valid reading preserved | Passed |
+| Updates stop for over 30 seconds | Reading stale status and warning | Passed |
 
-## Current Limitations
+## Automated Backend Tests
 
-- Data is simulated.
-- Only the latest reading is stored in memory.
-- Restarting Flask clears the reading.
-- Dashboard requires manual refresh.
-- Stale data detection and alert history are not implemented.
-- Age-based thresholds are pending.
+Command:
 
-## Hardware Work Pending
-
-- Confirm GPIO against the exact board pinout.
-- Connect DS18B20 with its pull-up resistor.
-- Test actual sensor readings.
-- Integrate firmware with the dashboard.
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
