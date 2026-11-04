@@ -231,4 +231,4 @@ def get_history():
 
 if __name__ == '__main__':
     # Local development only. No debug server exposed to the network.
-    app.run(host='127.0.0.1', port=5000, debug=True)
+    app.run(host="0.0.0.0", port=5000, debug=False)
