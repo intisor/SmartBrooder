@@ -250,6 +250,15 @@ input,button {padding:8px;border:1px solid #c7d4cb;border-radius:8px}button{curs
 <footer class="muted">Team Ebenezer · Build Nigeria 2026 · Intisor &amp; Oluwatunmise<br>Readings and history are stored in memory and cleared on server restart. Data becomes stale after 30 seconds.</footer></main>
 <script>
 const el=id=>document.getElementById(id);
+function localTime(timestamp) {
+    if (!timestamp) return "never";
+
+    return new Date(timestamp).toLocaleString("en-NG", {
+        timeZone: "Africa/Lagos",
+        dateStyle: "medium",
+        timeStyle: "medium"
+    }) + " WAT";
+}
 const human=value=>value ? value.replace(/_/g,' ') : 'Not connected';
 let initial=true;
 async function sendSettings(event){
@@ -270,11 +279,11 @@ function show(data){
  el('temp-display').className='reading '+color;
  el('temp-status').textContent=status;el('temp-status').className=color;
  el('temp-target').textContent=data.target_min===null?'No provisional range configured for this age.':(data.range_mode==='test'?'Software test limits: ':'Provisional range: ')+data.target_min+'–'+data.target_max+'°C';
- el('temp-meta').textContent='Source: '+(data.temperature_source||'none')+' · '+data.temperature_freshness+' · Received: '+(data.temperature_received_at||'never');
+ el('temp-meta').textContent='Source: '+(data.temperature_source||'none')+' · '+data.temperature_freshness+' · Received: '+localTime(data.temperature_received_at);
  el('activity-display').textContent=human(data.activity_status);
  el('activity-display').className='activity-text color-'+(data.activity_status||'CAMERA_OFFLINE');
  el('score-display').textContent='Activity score: '+(data.activity_score===null?'unavailable':data.activity_score.toFixed(3));
- el('vision-meta').textContent='Source: '+(data.vision_source||'none')+' · '+data.vision_freshness+' · Received: '+(data.vision_received_at||'never');
+ el('vision-meta').textContent='Source: '+(data.vision_source||'none')+' · '+data.vision_freshness+' · Received: '+localTime(data.vision_received_at);
  el('dist-status-text').textContent=human(data.distribution_status);
  const zones=data.zones;
  for(const [key,id] of [['heat_center','bar-heat'],['comfort_mid','bar-mid'],['outer_wall','bar-outer']])el(id).style.width=zones?zones[key]*100+'%':'0%';
