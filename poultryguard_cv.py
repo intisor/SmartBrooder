@@ -91,12 +91,7 @@ def main():
     cap = cv2.VideoCapture(source)
     if not cap.isOpened():
         offline_payload = {
-            "activity_score": 0.0,
             "activity_status": "CAMERA_OFFLINE",
-            "distribution_status": "EVEN_DISTRIBUTION",
-            "huddling_ratio": 0.0,
-            "asymmetry_index": 0.0,
-            "zones": {"heat_center": 0.0, "comfort_mid": 0.0, "outer_wall": 1.0},
             "source": "cv",
             "timestamp": datetime.now().isoformat(),
         }
@@ -133,12 +128,7 @@ def main():
 
         if not ret:
             offline_payload = {
-                "activity_score": 0.0,
                 "activity_status": "CAMERA_OFFLINE",
-                "distribution_status": "EVEN_DISTRIBUTION",
-                "huddling_ratio": 0.0,
-                "asymmetry_index": 0.0,
-                "zones": {"heat_center": 0.0, "comfort_mid": 0.0, "outer_wall": 1.0},
                 "source": "cv",
                 "timestamp": datetime.now().isoformat(),
             }

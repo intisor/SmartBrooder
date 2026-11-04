@@ -84,6 +84,8 @@ def snapshot():
             alerts.append({'code': 'TOO_HOT', 'message': 'Temperature is above the configured range. Verify the reading and inspect the brooder.', 'severity': 'danger'})
         else:
             status = 'Within test range' if state['range_mode'] == 'test' else 'Within provisional range'
+    camera_offline = (freshness('activity_status') == 'fresh'
+                      and state['activity_status'] == 'CAMERA_OFFLINE')
     # Vision observations never suppress temperature alerts or establish causes.
     if freshness('activity_status') == 'fresh':
         messages = {
@@ -93,9 +95,12 @@ def snapshot():
         activity = state['activity_status']
         if activity in messages:
             alerts.append({'code': activity, 'message': messages[activity], 'severity': 'warning'})
-    if freshness('distribution_status') == 'fresh' and state['distribution_status'] != 'EVEN_DISTRIBUTION':
+    if not camera_offline and freshness('distribution_status') == 'fresh' and state['distribution_status'] != 'EVEN_DISTRIBUTION':
         alerts.append({'code': 'DISTRIBUTION_OBSERVATION', 'message': 'Unusual distribution reported. Inspect the flock; the cause is unconfirmed.', 'severity': 'warning'})
     field_freshness = {key: freshness(key) for key in VISION_FIELDS}
+    if camera_offline:
+        for key in VISION_FIELDS - {'activity_status'}:
+            field_freshness[key] = 'missing'
     # Clear obsolete metrics in API responses; keep last temperature with stale label.
     for key, value in field_freshness.items():
         if value != 'fresh':

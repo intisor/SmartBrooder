@@ -35,4 +35,24 @@ class Checks(unittest.TestCase):
  def test_history(self):
   for _ in range(65):self.post({'temperature':34})
   self.assertEqual(len(self.c.get('/api/history').json['history']),60)
+ def test_camera_offline_hides_metrics_and_keeps_temperature(self):
+  self.post({'temperature':34.5,'activity_status':'NORMAL',
+             'distribution_status':'HEAT_ZONE_HUDDLING',
+             'activity_score':0.2,'huddling_ratio':0.7,
+             'zones':{'heat_center':0.7,'comfort_mid':0.2,'outer_wall':0.1}})
+  r=self.post({'activity_status':'CAMERA_OFFLINE','source':'cv'})
+  self.assertEqual(r.status_code,200)
+  for key in pg.VISION_FIELDS - {'activity_status'}:
+   self.assertIsNone(r.json[key],key)
+  self.assertEqual(r.json['temperature'],34.5)
+  codes={a['code'] for a in r.json['alerts']}
+  self.assertIn('CAMERA_OFFLINE',codes)
+  self.assertNotIn('DISTRIBUTION_OBSERVATION',codes)
+ def test_camera_recovery(self):
+  self.post({'activity_status':'CAMERA_OFFLINE','source':'cv'})
+  r=self.post({'activity_status':'NORMAL','distribution_status':'EVEN_DISTRIBUTION',
+               'zones':{'heat_center':0,'comfort_mid':1,'outer_wall':0},'source':'simulated'})
+  self.assertEqual(r.json['zones']['heat_center'],0)
+  self.assertNotIn('CAMERA_OFFLINE',{a['code'] for a in r.json['alerts']})
+
 if __name__=='__main__':unittest.main()
