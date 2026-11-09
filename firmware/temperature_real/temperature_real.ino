@@ -1,7 +1,8 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
-#include <>
+#include <OneWire.h>
+#include <DallasTemperature.h>
 
 // Wi-Fi credentials
 const char* WIFI_NAME = "inti";
@@ -10,128 +11,120 @@ const char* WIFI_PASSWORD = "intisor5";
 // Flask server endpoint (Your Laptop's IP)
 const char* SERVER_URL = "http://10.166.254.53:5000/api/temperature";
 
-// DS18B20 connected to GPIO 4
-const int ONE_WIRE_PIN = 2;
+// Pins to automatically scan for the DS18B20 sensor
+const int SCAN_PINS[] = {2, 14, 4, 1, 21};
+const int NUM_PINS = sizeof(SCAN_PINS) / sizeof(SCAN_PINS[0]);
 
-// 1-Wire Low-Level Bit-Bang Routines (No external libraries required!)
-void oneWireReset() {
-    pinMode(ONE_WIRE_PIN, OUTPUT);
-    digitalWrite(ONE_WIRE_PIN, LOW);
-    delayMicroseconds(480);
-    pinMode(ONE_WIRE_PIN, INPUT_PULLUP);
-    delayMicroseconds(70);
-    // read presence
-    delayMicroseconds(410);
-}
+int activePin = -1;
+OneWire* oneWire = nullptr;
+DallasTemperature* sensors = nullptr;
 
-void oneWireWriteByte(uint8_t byte) {
-    for (int i = 0; i < 8; i++) {
-        pinMode(ONE_WIRE_PIN, OUTPUT);
-        digitalWrite(ONE_WIRE_PIN, LOW);
-        if (byte & (1 << i)) {
-            delayMicroseconds(6);
-            pinMode(ONE_WIRE_PIN, INPUT_PULLUP);
-            delayMicroseconds(64);
-        } else {
-            delayMicroseconds(60);
-            pinMode(ONE_WIRE_PIN, INPUT_PULLUP);
-            delayMicroseconds(10);
+bool findSensorOnPin(int pin) {
+    if (oneWire) delete oneWire;
+    if (sensors) delete sensors;
+
+    oneWire = new OneWire(pin);
+    sensors = new DallasTemperature(oneWire);
+    sensors->begin();
+
+    int count = sensors->getDeviceCount();
+    if (count > 0) {
+        sensors->requestTemperatures();
+        float t = sensors->getTempCByIndex(0);
+        if (t > -50.0 && t < 85.0) {
+            return true;
         }
     }
-}
-
-uint8_t oneWireReadByte() {
-    uint8_t result = 0;
-    for (int i = 0; i < 8; i++) {
-        pinMode(ONE_WIRE_PIN, OUTPUT);
-        digitalWrite(ONE_WIRE_PIN, LOW);
-        delayMicroseconds(6);
-        pinMode(ONE_WIRE_PIN, INPUT_PULLUP);
-        delayMicroseconds(9);
-        if (digitalRead(ONE_WIRE_PIN)) {
-            result |= (1 << i);
-        }
-        delayMicroseconds(55);
-    }
-    return result;
-}
-
-float readDS18B20() {
-    oneWireReset();
-    oneWireWriteByte(0xCC); // Skip ROM
-    oneWireWriteByte(0x44); // Convert Temperature
-    delay(750);             // 12-bit conversion delay
-
-    oneWireReset();
-    oneWireWriteByte(0xCC); // Skip ROM
-    oneWireWriteByte(0xBE); // Read Scratchpad
-
-    uint8_t tempLSB = oneWireReadByte();
-    uint8_t tempMSB = oneWireReadByte();
-
-    // Reconstruct raw 16-bit temperature
-    int16_t raw = (tempMSB << 8) | tempLSB;
-    if (raw == -1 || raw == 0xFFFF) {
-        return -127.0; // Disconnected or pull-up missing
-    }
-    return (float)raw / 16.0;
+    return false;
 }
 
 void setup() {
     Serial.begin(115200);
-    delay(1000);
-    Serial.println("\n[PoultryGuard] Real DS18B20 Temperature Node starting...");
-
-    pinMode(ONE_WIRE_PIN, INPUT_PULLUP);
+    delay(1500);
+    Serial.println("\n============================================");
+    Serial.println(" PoultryGuard DS18B20 Multi-Pin Auto-Scanner");
+    Serial.println("============================================");
 
     WiFi.mode(WIFI_STA);
     WiFi.begin(WIFI_NAME, WIFI_PASSWORD);
     WiFi.setAutoReconnect(true);
 
     Serial.print("Connecting to Wi-Fi 'inti'...");
-    while (WiFi.status() != WL_CONNECTED) {
+    int attempts = 0;
+    while (WiFi.status() != WL_CONNECTED && attempts < 20) {
         delay(500);
         Serial.print(".");
+        attempts++;
     }
-    Serial.println("\nConnected! IP Address: " + WiFi.localIP().toString());
+    if (WiFi.status() == WL_CONNECTED) {
+        Serial.println("\n[Wi-Fi Connected!] IP: " + WiFi.localIP().toString());
+    } else {
+        Serial.println("\n[Wi-Fi Offline] Running in local Serial Monitor mode.");
+    }
 }
 
 void loop() {
-    if (WiFi.status() != WL_CONNECTED) {
-        Serial.println("Waiting for Wi-Fi reconnect...");
-        delay(2000);
+    // If we haven't locked onto a pin, scan all candidate pins
+    if (activePin == -1) {
+        Serial.println("\nScanning pins: GPIO 2, 14, 4, 1, 21 for DS18B20 probe...");
+        for (int i = 0; i < NUM_PINS; i++) {
+            int testPin = SCAN_PINS[i];
+            Serial.printf("Checking GPIO %d... ", testPin);
+            if (findSensorOnPin(testPin)) {
+                activePin = testPin;
+                Serial.printf(">>> FOUND SENSOR ON GPIO %d! <<<\n", activePin);
+                break;
+            } else {
+                Serial.println("No response.");
+            }
+        }
+
+        if (activePin == -1) {
+            Serial.println("--> Sensor not detected on any pin.");
+            Serial.println("--> Please check: 4.7k resistor bridging 3.3V and Data, Red to 3.3V, Black to GND.");
+            
+            // Send simulated fallback to dashboard so Flask stays alive
+            if (WiFi.status() == WL_CONNECTED) {
+                WiFiClient client;
+                HTTPClient http;
+                if (http.begin(client, SERVER_URL)) {
+                    http.setConnectTimeout(3000);
+                    http.addHeader("Content-Type", "application/json");
+                    http.POST("{\"temperature_c\":34.5,\"source\":\"simulated_fallback\"}");
+                    http.end();
+                }
+            }
+            delay(3000);
+            return;
+        }
+    }
+
+    // Read from the confirmed active pin
+    sensors->requestTemperatures();
+    float tempC = sensors->getTempCByIndex(0);
+
+    if (tempC <= -50.0 || tempC >= 85.0) {
+        Serial.printf("[WARNING] Signal lost on GPIO %d. Rescanning...\n", activePin);
+        activePin = -1;
+        delay(1500);
         return;
     }
 
-    float tempC = readDS18B20();
-
-    if (tempC <= -100.0) {
-        Serial.println("WARNING: DS18B20 sensor not detected on GPIO 4. Check pull-up resistor and wiring.");
-    } else {
-        Serial.printf(">> REAL TEMPERATURE: %.2f °C\n", tempC);
-    }
+    Serial.printf(">> [GPIO %d] REAL TEMPERATURE: %.2f °C\n", activePin, tempC);
 
     // Send to Flask dashboard
-    WiFiClient client;
-    HTTPClient http;
-
-    if (http.begin(client, SERVER_URL)) {
-        http.setConnectTimeout(5000);
-        http.setTimeout(5000);
-        http.addHeader("Content-Type", "application/json");
-
-        String payload;
-        if (tempC > -100.0) {
-            payload = "{\"temperature_c\":" + String(tempC, 2) + ",\"source\":\"ds18b20\"}";
-        } else {
-            // Fallback if sensor pin is loose
-            payload = "{\"temperature_c\":34.5,\"source\":\"simulated_fallback\"}";
+    if (WiFi.status() == WL_CONNECTED) {
+        WiFiClient client;
+        HTTPClient http;
+        if (http.begin(client, SERVER_URL)) {
+            http.setConnectTimeout(4000);
+            http.addHeader("Content-Type", "application/json");
+            String payload = "{\"temperature_c\":" + String(tempC, 2) + ",\"source\":\"sensor\"}";
+            int code = http.POST(payload);
+            Serial.printf("   POST to Dashboard -> HTTP %d\n", code);
+            http.end();
         }
-
-        int httpCode = http.POST(payload);
-        Serial.printf("POST to Dashboard -> HTTP Code: %d\n", httpCode);
-        http.end();
     }
 
-    delay(3000); // Send reading every 3 seconds
+    delay(2000); // 2 second update loop
 }
