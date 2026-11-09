@@ -21,3 +21,7 @@ Thumbs.db
 
 # PlatformIO build files
 .pio/
+
+*.mp4
+scratch_frames/
+

@@ -10,8 +10,8 @@
 // ===========================
 // Enter your WiFi credentials
 // ===========================
-const char *ssid = "**********";
-const char *password = "**********";
+const char *ssid = "inti";
+const char *password = "intisor5";
 
 void startCameraServer();
 void setupLedFlash();

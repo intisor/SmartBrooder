@@ -89,6 +89,8 @@ def main():
         source = int(source)
 
     cap = cv2.VideoCapture(source)
+    if isinstance(source, str) and source.startswith("http"):
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     if not cap.isOpened():
         offline_payload = {
             "activity_status": "CAMERA_OFFLINE",
@@ -142,6 +144,7 @@ def main():
                 time.sleep(2.0)
                 cap.release()
                 cap = cv2.VideoCapture(source)
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
                 continue
 
             # Loop local recorded video files

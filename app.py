@@ -158,6 +158,10 @@ def receive(data, temperature_only=False):
     if not updates:
         raise ValueError('No telemetry fields supplied.')
     source = data.get('source', 'simulated')
+    if source == 'ds18b20':
+        source = 'sensor'
+    elif source == 'simulated_fallback':
+        source = 'simulated'
     if not isinstance(source, str) or source not in {'simulated', 'sensor', 'cv'}:
         raise ValueError('source must be simulated, sensor or cv.')
     if source == 'cv' and 'temperature' in updates or source == 'sensor' and VISION_FIELDS & updates.keys():

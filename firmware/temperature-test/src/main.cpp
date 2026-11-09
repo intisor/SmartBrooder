@@ -2,11 +2,11 @@
 #include <WiFi.h>
 #include <HTTPClient.h>
 
-const char* WIFI_NAME = "WIFI_OR_ROUTER_NAME";
-const char* WIFI_PASSWORD = "YOUR_PASSWORD";
+const char* WIFI_NAME = "inti";
+const char* WIFI_PASSWORD = "intisor5";
 
 const char* SERVER_URL =
-    "http://10.222.26.132:5000/api/temperature";
+    "http://10.166.254.53:5000/api/temperature";
 
 void setup() {
     Serial.begin(115200);
