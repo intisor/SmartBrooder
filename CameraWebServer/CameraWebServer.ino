@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include "esp_camera.h"
 #include <WiFi.h>
+#include <HTTPClient.h>
 
 // ===========================
 // Select camera model in board_config.h
@@ -8,18 +9,120 @@
 #include "board_config.h"
 
 // ===========================
-// Enter your WiFi credentials
+// Wi-Fi & Flask Dashboard Config
 // ===========================
 const char *ssid = "inti";
 const char *password = "intisor5";
+const char *dashboard_url = "http://10.166.254.53:5000/api/temperature";
+
+// ===========================
+// DS18B20 1-Wire Pin (GPIO 2)
+// Dedicated pin - zero camera conflict
+// ===========================
+#define DS_PIN 2
 
 void startCameraServer();
 void setupLedFlash();
 
+// ---------------------------------------------------------------------------
+// Robust Low-Level DS18B20 1-Wire Driver
+// ---------------------------------------------------------------------------
+inline void busLow() {
+  pinMode(DS_PIN, OUTPUT);
+  digitalWrite(DS_PIN, LOW);
+}
+
+inline void busRelease() {
+  pinMode(DS_PIN, INPUT_PULLUP);
+}
+
+bool dsReset() {
+  busLow();
+  delayMicroseconds(480);
+  busRelease();
+  delayMicroseconds(70);
+  bool ok = (digitalRead(DS_PIN) == LOW);
+  delayMicroseconds(410);
+  return ok;
+}
+
+void dsWriteByte(uint8_t d) {
+  for (int i = 0; i < 8; i++) {
+    noInterrupts();
+    busLow();
+    if ((d >> i) & 1) {
+      delayMicroseconds(6);
+      busRelease();
+      interrupts();
+      delayMicroseconds(64);
+    } else {
+      delayMicroseconds(60);
+      busRelease();
+      interrupts();
+      delayMicroseconds(10);
+    }
+  }
+}
+
+uint8_t dsReadByte() {
+  uint8_t d = 0;
+  for (int i = 0; i < 8; i++) {
+    noInterrupts();
+    busLow();
+    delayMicroseconds(3);
+    busRelease();
+    delayMicroseconds(9);
+    if (digitalRead(DS_PIN)) {
+      d |= (1 << i);
+    }
+    interrupts();
+    delayMicroseconds(53);
+  }
+  return d;
+}
+
+bool readTemp(float &outTempC) {
+  if (!dsReset()) return false;
+  dsWriteByte(0xCC); // Skip ROM
+  dsWriteByte(0x44); // Convert temperature
+  delay(750);        // 12-bit conversion delay
+
+  if (!dsReset()) return false;
+  dsWriteByte(0xCC); // Skip ROM
+  dsWriteByte(0xBE); // Read Scratchpad
+
+  uint8_t sp[9], crc = 0;
+  for (int i = 0; i < 9; i++) {
+    sp[i] = dsReadByte();
+    if (i < 8) {
+      uint8_t b = sp[i];
+      for (int j = 0; j < 8; j++) {
+        uint8_t m = (crc ^ b) & 1;
+        crc >>= 1;
+        if (m) crc ^= 0x8C;
+        b >>= 1;
+      }
+    }
+  }
+
+  if (crc != sp[8]) return false;
+
+  int16_t raw = (sp[1] << 8) | sp[0];
+  outTempC = (float)raw / 16.0f;
+  return (outTempC > -40.0f && outTempC < 125.0f && outTempC != 85.0f);
+}
+
+// ---------------------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------------------
 void setup() {
   Serial.begin(115200);
   Serial.setDebugOutput(true);
-  Serial.println();
+  Serial.println("\n=============================================");
+  Serial.println("  PoultryGuard V1 Unified Camera & Sensor Node");
+  Serial.println("=============================================");
+
+  busRelease();
 
   camera_config_t config;
   config.ledc_channel = LEDC_CHANNEL_0;
@@ -41,32 +144,22 @@ void setup() {
   config.pin_pwdn = PWDN_GPIO_NUM;
   config.pin_reset = RESET_GPIO_NUM;
   config.xclk_freq_hz = 20000000;
-  config.frame_size = FRAMESIZE_UXGA;
+  config.frame_size = FRAMESIZE_VGA;     // 640x480 for real-time high-speed streaming
   config.pixel_format = PIXFORMAT_JPEG;  // for streaming
-  //config.pixel_format = PIXFORMAT_RGB565; // for face detection/recognition
   config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
   config.fb_location = CAMERA_FB_IN_PSRAM;
   config.jpeg_quality = 12;
   config.fb_count = 1;
 
-  // if PSRAM IC present, init with UXGA resolution and higher JPEG quality
-  //                      for larger pre-allocated frame buffer.
   if (config.pixel_format == PIXFORMAT_JPEG) {
     if (psramFound()) {
       config.jpeg_quality = 10;
       config.fb_count = 2;
       config.grab_mode = CAMERA_GRAB_LATEST;
     } else {
-      // Limit the frame size when PSRAM is not available
       config.frame_size = FRAMESIZE_SVGA;
       config.fb_location = CAMERA_FB_IN_DRAM;
     }
-  } else {
-    // Best option for face detection/recognition
-    config.frame_size = FRAMESIZE_240X240;
-#if CONFIG_IDF_TARGET_ESP32S3
-    config.fb_count = 2;
-#endif
   }
 
 #if defined(CAMERA_MODEL_ESP_EYE)
@@ -74,35 +167,27 @@ void setup() {
   pinMode(14, INPUT_PULLUP);
 #endif
 
-  // camera init
+  // Camera initialization
   esp_err_t err = esp_camera_init(&config);
   if (err != ESP_OK) {
-    Serial.printf("Camera init failed with error 0x%x", err);
+    Serial.printf("Camera init failed with error 0x%x\n", err);
     return;
   }
 
   sensor_t *s = esp_camera_sensor_get();
-  // initial sensors are flipped vertically and colors are a bit saturated
   if (s->id.PID == OV3660_PID) {
-    s->set_vflip(s, 1);        // flip it back
-    s->set_brightness(s, 1);   // up the brightness just a bit
-    s->set_saturation(s, -2);  // lower the saturation
+    s->set_vflip(s, 1);
+    s->set_brightness(s, 1);
+    s->set_saturation(s, -2);
   }
-  // drop down frame size for higher initial frame rate
   if (config.pixel_format == PIXFORMAT_JPEG) {
-    s->set_framesize(s, FRAMESIZE_QVGA);
+    s->set_framesize(s, FRAMESIZE_VGA);
   }
-
-#if defined(CAMERA_MODEL_M5STACK_WIDE) || defined(CAMERA_MODEL_M5STACK_ESP32CAM)
-  s->set_vflip(s, 1);
-  s->set_hmirror(s, 1);
-#endif
 
 #if defined(CAMERA_MODEL_ESP32S3_EYE)
   s->set_vflip(s, 1);
 #endif
 
-// Setup LED FLash if LED pin is defined in camera_pins.h
 #if defined(LED_GPIO_NUM)
   setupLedFlash();
 #endif
@@ -115,17 +200,39 @@ void setup() {
     delay(500);
     Serial.print(".");
   }
-  Serial.println("");
-  Serial.println("WiFi connected");
+  Serial.println("\nWiFi connected!");
 
   startCameraServer();
 
-  Serial.print("Camera Ready! Use 'http://");
+  Serial.print("Camera Stream Ready: http://");
   Serial.print(WiFi.localIP());
-  Serial.println("' to connect");
+  Serial.println(":81/stream");
+  Serial.println("Starting real-time DS18B20 temperature loop on GPIO 2...\n");
 }
 
+// ---------------------------------------------------------------------------
+// Main Loop: Reads Real Temperature & Sends Telemetry (Camera runs in background)
+// ---------------------------------------------------------------------------
 void loop() {
-  // Do nothing. Everything is done in another task by the web server
-  delay(10000);
+  float tempC = 0.0f;
+  if (readTemp(tempC)) {
+    Serial.printf(">> [GPIO 2] REAL TEMP: %.2f °C", tempC);
+    if (WiFi.status() == WL_CONNECTED) {
+      WiFiClient client;
+      HTTPClient http;
+      if (http.begin(client, dashboard_url)) {
+        http.setConnectTimeout(3000);
+        http.addHeader("Content-Type", "application/json");
+        String payload = "{\"temperature_c\":" + String(tempC, 2) + ",\"source\":\"sensor\"}";
+        int code = http.POST(payload);
+        Serial.printf(" | Flask POST -> HTTP %d", code);
+        http.end();
+      }
+    }
+    Serial.println();
+  } else {
+    Serial.println("[WARN] DS18B20 sensor read failed on GPIO 2. Check wiring & 4.7k resistor.");
+  }
+
+  delay(2000); // 2-second telemetry interval
 }
