@@ -5,9 +5,14 @@ import app as pg
 class Checks(unittest.TestCase):
  def setUp(self):
   self.c=pg.app.test_client();pg.clocks.clear();pg.history.clear()
-  pg.state.update(temperature=None,temperature_source=None,vision_source=None,chick_age_days=3,range_mode='test',test_min=32.,test_max=35.)
+  pg.state.update(temperature=None,temperature_source=None,vision_source=None,chick_age_days=3,range_mode='test',test_min=32.,test_max=35.,heater_mode='auto',manual_heater='OFF')
  def post(self,d):return self.c.post('/api/telemetry',json=d)
- def test_dashboard(self):self.assertEqual(self.c.get('/').status_code,200)
+ def test_dashboard(self):
+  r=self.c.get('/')
+  self.assertEqual(r.status_code,200)
+  html=r.get_data(as_text=True)
+  for token in ('diagnosis-banner','heater-display','heater-mode','manual-heater'):
+   self.assertIn(token,html)
  def test_boundaries(self):
   for t,s in [(30,'Too cold'),(32,'Within test range'),(35,'Within test range'),(36,'Too hot')]:
    r=self.c.post('/api/temperature',json={'temperature_c':t});self.assertEqual(r.status_code,200);self.assertEqual(r.json['temperature_status'],s)
@@ -54,5 +59,60 @@ class Checks(unittest.TestCase):
                'zones':{'heat_center':0,'comfort_mid':1,'outer_wall':0},'source':'simulated'})
   self.assertEqual(r.json['zones']['heat_center'],0)
   self.assertNotIn('CAMERA_OFFLINE',{a['code'] for a in r.json['alerts']})
+
+ def test_demo1_comfortable(self):
+  self.c.post('/api/temperature',json={'temperature_c':33,'source':'sensor'})
+  r=self.post({'activity_status':'NORMAL','distribution_status':'EVEN_DISTRIBUTION','source':'cv'})
+  self.assertEqual(r.status_code,200)
+  self.assertEqual(r.json['diagnosis'],'COMFORTABLE')
+  self.assertEqual(r.json['heater_command'],'OFF')
+  self.assertFalse(r.json['relay_active'])
+
+ def test_demo2_too_cold_huddling(self):
+  self.c.post('/api/temperature',json={'temperature_c':29,'source':'sensor'})
+  r=self.post({'activity_status':'LOW_ACTIVITY','distribution_status':'HEAT_ZONE_HUDDLING','source':'cv'})
+  self.assertEqual(r.status_code,200)
+  self.assertEqual(r.json['diagnosis'],'COLD_STRESS_HUDDLING')
+  self.assertEqual(r.json['heater_command'],'ON')
+  self.assertTrue(r.json['relay_active'])
+  self.assertEqual(r.json['heater_action'],'INCREASE_HEAT')
+
+ def test_demo3_too_hot_avoidance(self):
+  self.c.post('/api/temperature',json={'temperature_c':36,'source':'sensor'})
+  r=self.post({'activity_status':'NORMAL','distribution_status':'PERIMETER_AVOIDANCE','source':'cv'})
+  self.assertEqual(r.status_code,200)
+  self.assertEqual(r.json['diagnosis'],'HEAT_STRESS_AVOIDANCE')
+  self.assertEqual(r.json['heater_command'],'OFF')
+  self.assertFalse(r.json['relay_active'])
+  self.assertEqual(r.json['heater_action'],'REDUCE_HEAT')
+
+ def test_demo5_distribution_matters(self):
+  self.c.post('/api/temperature',json={'temperature_c':33,'source':'sensor'})
+  r=self.post({'distribution_status':'HEAT_ZONE_HUDDLING','source':'cv'})
+  self.assertEqual(r.json['diagnosis'],'FLOOR_DRAFT_OR_CHILLING_HUDDLE')
+  self.assertEqual(r.json['heater_command'],'ON')
+  r=self.post({'distribution_status':'PERIMETER_AVOIDANCE','source':'cv'})
+  self.assertEqual(r.json['diagnosis'],'RADIANT_HEAT_AVOIDANCE')
+  self.assertEqual(r.json['heater_command'],'OFF')
+  r=self.post({'distribution_status':'ASYMMETRIC_DRAFT_CLUSTER','source':'cv'})
+  self.assertEqual(r.json['diagnosis'],'ASYMMETRIC_DRAFT_DETECTED')
+  self.assertEqual(r.json['heater_command'],'OFF')
+
+ def test_manual_heater_and_failsafe(self):
+  with patch.object(pg,'monotonic',return_value=0):self.c.post('/api/temperature',json={'temperature_c':28,'source':'sensor'})
+  with patch.object(pg,'monotonic',return_value=31):r=self.post({'distribution_status':'HEAT_ZONE_HUDDLING','source':'cv'})
+  self.assertEqual(r.json['diagnosis'],'VISION_HUDDLING_TEMP_UNAVAILABLE')
+  self.assertEqual(r.json['heater_command'],'OFF')
+  self.assertEqual(r.json['heater_action'],'FAILSAFE_OFF')
+  for d in [{'heater_mode':'invalid'},{'manual_heater':'MAYBE'}]:
+   self.assertEqual(self.c.post('/api/settings',json=d).status_code,400)
+  r=self.c.post('/api/settings',json={'heater_mode':'manual','manual_heater':'ON'})
+  self.assertEqual(r.status_code,200)
+  self.assertEqual(r.json['heater_command'],'ON')
+  self.assertEqual(r.json['heater_action'],'MANUAL_OVERRIDE')
+  h=self.c.get('/api/heater')
+  self.assertEqual(h.status_code,200)
+  self.assertTrue(h.json['relay_active'])
+  self.assertEqual(h.json['heater_command'],'ON')
 
 if __name__=='__main__':unittest.main()

@@ -235,17 +235,24 @@ input,button {padding:8px;border:1px solid #c7d4cb;border-radius:8px}button{curs
 <header><div><h1>PoultryGuard V1</h1><p class="muted">Temperature and flock monitoring prototype</p></div><span id="system-badge" class="badge">Waiting for data</span></header>
 <div class="notice">Prototype: sources are reported by the sender. Simulated data is not a measurement. Age-based ranges and vision observations are provisional and require validation.</div>
 <p id="connection" role="status">Connecting to dashboard server…</p>
-<section class="controls-card"><form id="settings-form">
+<section id="diagnosis-banner" class="action-banner severity-normal" aria-live="polite">
+<div class="action-title"><span id="diagnosis-title">Waiting for telemetry</span></div>
+<div id="diagnosis-directive" class="action-directive">Waiting for fresh temperature and flock behavior data.</div>
+</section>
+<section class="controls-card"><form id="settings-form" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
 <label>Chick age (days) <input id="age" type="number" min="1" max="365" value="3" required></label>
 <label>Range mode <select id="range-mode"><option value="test">Software test limits</option><option value="provisional_age">Provisional age-based range</option></select></label>
 <label>Test minimum °C <input id="minimum" type="number" step="any" value="32" required></label>
 <label>Test maximum °C <input id="maximum" type="number" step="any" value="35" required></label>
+<label>Heater control <select id="heater-mode"><option value="auto">Automatic (closed-loop)</option><option value="manual">Manual override</option></select></label>
+<label>Manual state <select id="manual-heater"><option value="OFF">OFF</option><option value="ON">ON</option></select></label>
 <button type="submit">Save settings</button><p id="settings-message" role="status"></p>
 </form></section>
 <section class="grid"><article class="card"><h2>Brooder temperature</h2><p id="temp-display" class="reading status-neutral">—</p><strong id="temp-status">Waiting for data</strong><p id="temp-target" class="muted"></p><p id="temp-meta" class="muted"></p></article>
 <article class="card"><h2>Flock activity</h2><p id="activity-display" class="activity-text">Not connected</p><p id="score-display" class="muted"></p><p id="vision-meta" class="muted"></p><p class="muted">Observations do not establish a cause or confirm feeding or comfort.</p></article></section>
-<section class="card" aria-live="polite"><h2>Current alerts</h2><div id="alerts">Waiting for data.</div></section><br>
-<section class="grid"><article class="card"><h2>Camera stream</h2><form id="stream-form"><label>Camera or mock stream URL <input id="stream-url" type="url" placeholder="http://BOARD-IP:81/stream" required></label><button type="submit">Connect stream</button><button id="disconnect" type="button">Disconnect</button></form><p id="camera-state" role="status">Camera not connected</p><div class="camera-container"><img id="live-stream-img" class="camera-stream" alt="Brooder camera stream"></div><p class="muted">Stream connection is separate from telemetry. A mock stream is not evidence of a live camera.</p></article>
+<section class="grid"><article class="card"><h2>Heater &amp; relay control</h2><p id="heater-display" class="activity-text status-neutral">OFF</p><strong id="heater-action-text">FAILSAFE OFF</strong><p id="heater-meta" class="muted">Mode: auto · Controlled by temperature + flock distribution</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button type="button" id="btn-heater-auto">Auto Mode</button><button type="button" id="btn-heater-on">Force ON</button><button type="button" id="btn-heater-off">Force OFF</button></div></article>
+<section class="card" aria-live="polite"><h2>Current alerts</h2><div id="alerts">Waiting for data.</div></section></section>
+<section class="grid"><article class="card"><h2>Camera stream</h2><form id="stream-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;"><label>Camera or mock stream URL <input id="stream-url" type="url" placeholder="http://BOARD-IP:81/stream" required></label><button type="submit">Connect stream</button><button id="mock-stream-btn" type="button">Use local stream (:81)</button><button id="disconnect" type="button">Disconnect</button></form><p id="camera-state" role="status">Camera not connected</p><div class="camera-container"><img id="live-stream-img" class="camera-stream" alt="Brooder camera stream"></div><p class="muted">Stream connection is separate from telemetry. A mock stream is not evidence of a live camera.</p></article>
 <article class="card"><h2>Reported distribution</h2><p id="dist-status-text">Not connected</p><div class="distribution-bar"><div id="bar-heat" class="bar-heat"></div><div id="bar-mid" class="bar-mid"></div><div id="bar-outer" class="bar-outer"></div></div><p id="zone-values" class="muted">No current zone data.</p><p id="vision-metrics" class="muted"></p></article></section>
 <footer class="muted">Team Ebenezer · Build Nigeria 2026 · Intisor &amp; Oluwatunmise<br>Readings and history are stored in memory and cleared on server restart. Data becomes stale after 30 seconds.</footer></main>
 <script>
@@ -264,15 +271,31 @@ let initial=true;
 async function sendSettings(event){
  event.preventDefault();
  try {
-  const response=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chick_age_days:Number(el('age').value),range_mode:el('range-mode').value,test_min:Number(el('minimum').value),test_max:Number(el('maximum').value)})});
+  const response=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chick_age_days:Number(el('age').value),range_mode:el('range-mode').value,test_min:Number(el('minimum').value),test_max:Number(el('maximum').value),heater_mode:el('heater-mode').value,manual_heater:el('manual-heater').value})});
   const data=await response.json();if(!response.ok)throw Error(data.error||'Settings rejected');
-  el('settings-message').textContent='Settings saved.';
+  el('settings-message').textContent='Settings saved.';show(data);
  }catch(error){el('settings-message').textContent=error.message;}
 }
 el('settings-form').addEventListener('submit',sendSettings);
+async function quickHeater(mode,manualState){
+ try{
+  const response=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({heater_mode:mode,manual_heater:manualState})});
+  const data=await response.json();if(!response.ok)throw Error(data.error||'Heater update rejected');
+  el('heater-mode').value=data.heater_mode;el('manual-heater').value=data.manual_heater;
+  el('settings-message').textContent='Heater updated.';show(data);
+ }catch(error){el('settings-message').textContent=error.message;}
+}
+el('btn-heater-auto').addEventListener('click',()=>quickHeater('auto','OFF'));
+el('btn-heater-on').addEventListener('click',()=>quickHeater('manual','ON'));
+el('btn-heater-off').addEventListener('click',()=>quickHeater('manual','OFF'));
 function show(data){
  el('system-badge').textContent=data.mode;
  el('system-badge').className='badge';
+ el('diagnosis-title').textContent='System diagnosis: '+human(data.diagnosis);
+ el('diagnosis-directive').textContent=data.directive||'Waiting for fresh temperature and flock behavior data.';
+ const dangerDiag=['COLD_STRESS_HUDDLING','COLD_STRESS','HEAT_STRESS_AVOIDANCE','HEAT_STRESS'].includes(data.diagnosis);
+ const bannerSev=dangerDiag?'severity-danger':data.diagnosis==='COMFORTABLE'?'severity-normal':'severity-warning';
+ el('diagnosis-banner').className='action-banner '+bannerSev;
  const status=data.temperature_status;
  const color=status==='Too hot'?'status-hot':status==='Too cold'?'status-cold':status.startsWith('Within')?'status-normal':'status-neutral';
  el('temp-display').textContent=data.temperature===null?'—':data.temperature.toFixed(1)+'°C';
@@ -280,6 +303,10 @@ function show(data){
  el('temp-status').textContent=status;el('temp-status').className=color;
  el('temp-target').textContent=data.target_min===null?'No provisional range configured for this age.':(data.range_mode==='test'?'Software test limits: ':'Provisional range: ')+data.target_min+'–'+data.target_max+'°C';
  el('temp-meta').textContent='Source: '+(data.temperature_source||'none')+' · '+data.temperature_freshness+' · Received: '+localTime(data.temperature_received_at);
+ el('heater-display').textContent=data.heater_command==='ON'?'ON (Heating)':'OFF (Standby)';
+ el('heater-display').className='activity-text '+(data.heater_command==='ON'?'status-hot':'status-normal');
+ el('heater-action-text').textContent=human(data.heater_action)+' · Mode: '+(data.heater_mode||'auto').toUpperCase();
+ el('heater-meta').textContent='Trigger: '+human(data.diagnosis)+' · Relay active: '+(data.relay_active?'Yes':'No');
  el('activity-display').textContent=human(data.activity_status);
  el('activity-display').className='activity-text color-'+(data.activity_status||'CAMERA_OFFLINE');
  el('score-display').textContent='Activity score: '+(data.activity_score===null?'unavailable':data.activity_score.toFixed(3));
@@ -292,7 +319,7 @@ function show(data){
  el('alerts').replaceChildren();
  for(const alert of data.alerts){const item=document.createElement('p');item.className='alert-item '+alert.severity;item.textContent=alert.message;el('alerts').append(item);}
  if(!data.alerts.length)el('alerts').textContent=status.startsWith('Within')?'No configured rule currently triggered. This does not confirm flock health.':'No current warning available; check data availability and configured range.';
- if(initial){el('age').value=data.chick_age_days;el('range-mode').value=data.range_mode;el('minimum').value=data.test_min;el('maximum').value=data.test_max;initial=false;}
+ if(initial){el('age').value=data.chick_age_days;el('range-mode').value=data.range_mode;el('minimum').value=data.test_min;el('maximum').value=data.test_max;el('heater-mode').value=data.heater_mode;el('manual-heater').value=data.manual_heater;initial=false;}
 }
 async function poll(){
  try{
@@ -306,9 +333,19 @@ async function poll(){
 }
 const image=el('live-stream-img');let streamTimer;
 function cameraFailure(){clearTimeout(streamTimer);image.style.display='none';el('camera-state').textContent='Stream unavailable or failed to load. Reconnect to retry.';}
+function connectStream(href){
+ try{
+  const url=new URL(href);
+  if(!['http:','https:'].includes(url.protocol))return;
+  try{localStorage.setItem('pg_stream_url',url.href);}catch(_){}
+  clearTimeout(streamTimer);image.style.display='block';el('camera-state').textContent='Connecting stream…';image.src=url.href;streamTimer=setTimeout(cameraFailure,10000);
+ }catch(_){el('camera-state').textContent='Invalid stream URL.';}
+}
+try{const savedStream=localStorage.getItem('pg_stream_url');if(savedStream)el('stream-url').value=savedStream;}catch(_){}
 image.addEventListener('load',()=>{clearTimeout(streamTimer);image.style.display='block';el('camera-state').textContent='Stream loaded (camera or mock).';});
 image.addEventListener('error',cameraFailure);
-el('stream-form').addEventListener('submit',event=>{event.preventDefault();const url=new URL(el('stream-url').value);if(!['http:','https:'].includes(url.protocol))return;clearTimeout(streamTimer);image.style.display='block';el('camera-state').textContent='Connecting stream…';image.src=url.href;streamTimer=setTimeout(cameraFailure,10000);});
+el('stream-form').addEventListener('submit',event=>{event.preventDefault();connectStream(el('stream-url').value);});
+el('mock-stream-btn').addEventListener('click',()=>{const preset='http://127.0.0.1:81/stream';el('stream-url').value=preset;connectStream(preset);});
 el('disconnect').addEventListener('click',()=>{clearTimeout(streamTimer);image.removeAttribute('src');image.style.display='none';el('camera-state').textContent='Camera disconnected';});
 poll();
 </script></body></html>

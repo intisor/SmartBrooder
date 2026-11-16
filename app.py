@@ -12,10 +12,11 @@ STALE_SECONDS = 30
 ACTIVITY = {'NORMAL', 'LOW_ACTIVITY', 'HIGH_ACTIVITY_STAMPEDE', 'CAMERA_OFFLINE'}
 DISTRIBUTION = {'EVEN_DISTRIBUTION', 'ASYMMETRIC_DRAFT_CLUSTER', 'HEAT_ZONE_HUDDLING', 'PERIMETER_AVOIDANCE'}
 VISION_FIELDS = {'activity_score', 'activity_status', 'distribution_status', 'huddling_ratio', 'asymmetry_index', 'zones'}
-state = {'temperature': None, 'activity_score': None, 'activity_status': None,
+state = {'temperature': None,
+         'activity_score': None, 'activity_status': None,
          'distribution_status': None, 'huddling_ratio': None, 'asymmetry_index': None,
          'zones': None, 'chick_age_days': 3, 'range_mode': 'test',
-         'test_min': 32.0, 'test_max': 35.0,
+         'test_min': 32.0, 'test_max': 35.0, 'heater_mode': 'auto', 'manual_heater': 'OFF',
          'temperature_received_at': None, 'vision_received_at': None,
          'temperature_source': None, 'vision_source': None}
 # Each vision field has its own clock: partial posts cannot refresh old metrics.
@@ -64,6 +65,70 @@ def target_range():
     return None, None
 
 
+def evaluate_brooder(temp_freshness, low, high, field_freshness, camera_offline):
+    """Combine thermal telemetry and chick distribution into closed-loop heater control decisions."""
+    dist_fresh = not camera_offline and field_freshness.get('distribution_status') == 'fresh'
+    dist = state['distribution_status'] if dist_fresh else None
+
+    if state['heater_mode'] == 'manual':
+        heater_command = state['manual_heater']
+        heater_action = 'MANUAL_OVERRIDE'
+        diagnosis = 'MANUAL_CONTROL'
+        directive = f'Manual override active: heater forced {heater_command}.'
+    elif temp_freshness == 'fresh' and low is not None:
+        temp = state['temperature']
+        if temp < low:
+            heater_command = 'ON'
+            heater_action = 'INCREASE_HEAT'
+            if dist == 'HEAT_ZONE_HUDDLING':
+                diagnosis = 'COLD_STRESS_HUDDLING'
+                directive = 'Temperature is below target and chicks are huddling under the heat source. Heater activated; lower lamp or seal side drafts.'
+            else:
+                diagnosis = 'COLD_STRESS'
+                directive = 'Temperature is below target range. Heater activated automatically.'
+        elif temp > high:
+            heater_command = 'OFF'
+            heater_action = 'REDUCE_HEAT'
+            if dist == 'PERIMETER_AVOIDANCE':
+                diagnosis = 'HEAT_STRESS_AVOIDANCE'
+                directive = 'Temperature is above target and chicks are avoiding the heat zone. Heater switched OFF; raise lamp or increase ventilation.'
+            else:
+                diagnosis = 'HEAT_STRESS'
+                directive = 'Temperature is above target range. Heater switched OFF automatically.'
+        else:
+            if dist == 'HEAT_ZONE_HUDDLING':
+                diagnosis = 'FLOOR_DRAFT_OR_CHILLING_HUDDLE'
+                heater_command = 'ON'
+                heater_action = 'INCREASE_HEAT'
+                directive = 'Thermometer is within range, but chicks are huddling under the heat zone. Possible floor draft or damp litter; increasing heat and inspect bedding.'
+            elif dist == 'PERIMETER_AVOIDANCE':
+                diagnosis = 'RADIANT_HEAT_AVOIDANCE'
+                heater_command = 'OFF'
+                heater_action = 'REDUCE_HEAT'
+                directive = 'Thermometer is within range, but chicks are avoiding the center heat zone. Turning heater OFF; check lamp height.'
+            elif dist == 'ASYMMETRIC_DRAFT_CLUSTER':
+                diagnosis = 'ASYMMETRIC_DRAFT_DETECTED'
+                heater_command = 'OFF'
+                heater_action = 'MAINTAIN_HEAT'
+                directive = 'Chicks are clustered asymmetrically to one side. Inspect curtains and walls for directional air leaks.'
+            else:
+                diagnosis = 'COMFORTABLE'
+                heater_command = 'OFF'
+                heater_action = 'MAINTAIN_HEAT'
+                directive = 'Brooder temperature and flock behavior are within normal parameters. Maintain current conditions.'
+    else:
+        heater_command = 'OFF'
+        heater_action = 'FAILSAFE_OFF'
+        if dist == 'HEAT_ZONE_HUDDLING':
+            diagnosis = 'VISION_HUDDLING_TEMP_UNAVAILABLE'
+            directive = 'Chicks are huddling, but temperature reading is unavailable or stale. Heater held OFF for safety; restore temperature sensor immediately.'
+        else:
+            diagnosis = 'WAITING_FOR_TELEMETRY'
+            directive = 'Waiting for fresh temperature telemetry before enabling automatic heating.'
+
+    return diagnosis, heater_command, heater_action, directive
+
+
 def snapshot():
     result = dict(state)
     low, high = target_range()
@@ -105,12 +170,17 @@ def snapshot():
     for key, value in field_freshness.items():
         if value != 'fresh':
             result[key] = None
+    diagnosis, heater_command, heater_action, directive = evaluate_brooder(
+        temp_freshness, low, high, field_freshness, camera_offline
+    )
     sources = [state[key] for key in ('temperature_source', 'vision_source') if state[key]]
     mode = 'Waiting for data' if not sources else 'Simulation' if set(sources) == {'simulated'} else 'Mixed sources' if 'simulated' in sources else 'Reported hardware/CV data'
     result.update(target_min=low, target_max=high, temperature_status=status,
                   temperature_freshness=temp_freshness, field_freshness=field_freshness,
                   vision_freshness=freshness('vision'), alerts=alerts, mode=mode,
-                  stale_after_seconds=STALE_SECONDS)
+                  stale_after_seconds=STALE_SECONDS, diagnosis=diagnosis, directive=directive,
+                  heater_command=heater_command, relay_active=(heater_command == 'ON'),
+                  heater_action=heater_action)
     return result
 
 
@@ -204,13 +274,24 @@ def temperature_api():
         result = snapshot()
         return jsonify(temperature_c=result['temperature'], source=result['temperature_source'],
                        received_at=result['temperature_received_at'], status=result['temperature_status'],
-                       freshness=result['temperature_freshness'])
+                       freshness=result['temperature_freshness'], heater_command=result['heater_command'],
+                       relay_active=result['relay_active'])
+
+
+@app.get('/api/heater')
+def get_heater():
+    with LOCK:
+        result = snapshot()
+        return jsonify(heater_command=result['heater_command'], relay_active=result['relay_active'],
+                       heater_mode=result['heater_mode'], heater_action=result['heater_action'],
+                       diagnosis=result['diagnosis'], directive=result['directive'])
 
 
 @app.post('/api/settings')
 def settings():
     data = body()
-    if set(data) - {'chick_age_days', 'range_mode', 'test_min', 'test_max'}:
+    allowed_settings = {'chick_age_days', 'range_mode', 'test_min', 'test_max', 'heater_mode', 'manual_heater'}
+    if set(data) - allowed_settings:
         raise ValueError('Unsupported settings field. Send readings to the telemetry API.')
     with LOCK:
         candidate = dict(state)
@@ -223,6 +304,14 @@ def settings():
             if data['range_mode'] not in ('test', 'provisional_age'):
                 raise ValueError('Invalid range_mode.')
             candidate['range_mode'] = data['range_mode']
+        if 'heater_mode' in data:
+            if not isinstance(data['heater_mode'], str) or data['heater_mode'] not in ('auto', 'manual'):
+                raise ValueError('Invalid heater_mode.')
+            candidate['heater_mode'] = data['heater_mode']
+        if 'manual_heater' in data:
+            if not isinstance(data['manual_heater'], str) or data['manual_heater'] not in ('ON', 'OFF'):
+                raise ValueError('manual_heater must be ON or OFF.')
+            candidate['manual_heater'] = data['manual_heater']
         for field in ('test_min', 'test_max'):
             if field in data:
                 candidate[field] = number(data[field], field, -55, 125)
