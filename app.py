@@ -1,13 +1,19 @@
 """PoultryGuard local prototype: explicit sources and independent freshness."""
 from collections import deque
 from datetime import datetime, timezone
+import json
 from math import isfinite
-from threading import RLock
-from time import monotonic
-from flask import Flask, jsonify, render_template, request
+import socket
+from threading import Condition, RLock, Thread
+from time import monotonic, sleep
+from flask import Flask, Response, jsonify, render_template, request
 
 app = Flask(__name__)
 LOCK = RLock()
+FRAME_CONDITION = Condition()
+latest_jpeg = None
+stream_worker_active = False
+UDP_PORT = 5005
 STALE_SECONDS = 30
 ACTIVITY = {'NORMAL', 'LOW_ACTIVITY', 'HIGH_ACTIVITY_STAMPEDE', 'CAMERA_OFFLINE'}
 DISTRIBUTION = {'EVEN_DISTRIBUTION', 'ASYMMETRIC_DRAFT_CLUSTER', 'HEAT_ZONE_HUDDLING', 'PERIMETER_AVOIDANCE'}
@@ -335,6 +341,273 @@ def get_history():
         return jsonify(history=list(history))
 
 
+def ingest_telemetry_dict(data):
+    """Feed internal or UDP telemetry payloads through standard API validation."""
+    with app.test_request_context('/api/telemetry', method='POST', json=data):
+        receive(data)
+
+
+def publish_frame(jpeg_bytes):
+    global latest_jpeg
+    with FRAME_CONDITION:
+        latest_jpeg = jpeg_bytes
+        FRAME_CONDITION.notify_all()
+
+
+def make_status_frame(cv2, np, headline, detail=''):
+    frame = np.full((480, 640, 3), (24, 34, 28), dtype=np.uint8)
+    with LOCK:
+        temp = state['temperature']
+        diag = snapshot()['diagnosis']
+    temp_text = f'Temp: {temp:.2f} C' if temp is not None else 'Temp: Waiting for DS18B20'
+    cv2.putText(frame, 'PoultryGuard V1 - Brooder Vision', (24, 48),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.75, (235, 245, 238), 2, cv2.LINE_AA)
+    cv2.putText(frame, headline, (24, 210),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.70, (110, 231, 183), 2, cv2.LINE_AA)
+    if detail:
+        cv2.putText(frame, detail[:60], (24, 252),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.52, (200, 214, 205), 1, cv2.LINE_AA)
+    cv2.putText(frame, f'{temp_text} | {diag}', (24, 435),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.52, (175, 195, 182), 1, cv2.LINE_AA)
+    ok, encoded = cv2.imencode('.jpg', frame)
+    return encoded.tobytes() if ok else b''
+
+
+def create_concentric_masks(np, h=480, w=640, r1_ratio=0.32, r2_ratio=0.68):
+    cx, cy = w // 2, h // 2
+    max_dim = min(w, h)
+    r1 = int((max_dim / 2) * r1_ratio)
+    r2 = int((max_dim / 2) * r2_ratio)
+    y_grid, x_grid = np.ogrid[:h, :w]
+    dist = np.sqrt((x_grid - cx) ** 2 + (y_grid - cy) ** 2)
+    return dist <= r1, (dist > r1) & (dist <= r2), dist > r2, (cx, cy, r1, r2)
+
+
+def udp_discovery_worker():
+    """Listen for zero-config ESP32 UDP telemetry broadcasts on port 5005."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(('0.0.0.0', UDP_PORT))
+    while True:
+        try:
+            raw, addr = sock.recvfrom(4096)
+            payload = json.loads(raw.decode('utf-8'))
+            if isinstance(payload, dict):
+                if 'stream_url' not in payload and addr[0] not in ('127.0.0.1', '::1'):
+                    payload['stream_url'] = f'http://{addr[0]}:81/stream'
+                ingest_telemetry_dict(payload)
+        except Exception:
+            pass
+
+
+def cv_stream_worker():
+    """Ingest ESP32 or local webcam frames, run concentric zone CV, and publish annotated MJPEG."""
+    import cv2
+    import numpy as np
+
+    publish_frame(make_status_frame(cv2, np, 'Searching for ESP32 / Camera...', 'Hotspot inti must use 2.4 GHz band'))
+    mask_heat, mask_mid, mask_outer, (cx, cy, r1, r2) = create_concentric_masks(np)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+
+    cap = None
+    active_source = None
+    was_esp_connected = False
+    fgbg = cv2.createBackgroundSubtractorMOG2(history=300, varThreshold=25, detectShadows=False)
+    prev_gray = None
+    smoothed_score = 0.0
+    low_duration = 0.0
+    stampede_duration = 0.0
+    last_loop = monotonic()
+    last_post = 0.0
+
+    while True:
+        with LOCK:
+            desired_url = state.get('stream_url')
+        target = desired_url if desired_url else 0
+
+        if cap is None or (desired_url and active_source != desired_url):
+            if cap is not None:
+                cap.release()
+                cap = None
+            fgbg = cv2.createBackgroundSubtractorMOG2(history=300, varThreshold=25, detectShadows=False)
+            prev_gray = None
+            smoothed_score = 0.0
+            low_duration = 0.0
+            stampede_duration = 0.0
+
+            cap = cv2.VideoCapture(target)
+            if isinstance(target, str):
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            if not cap.isOpened():
+                cap.release()
+                cap = None
+                active_source = None
+                if isinstance(target, str):
+                    publish_frame(make_status_frame(cv2, np, 'Connecting to ESP32 Camera...', target))
+                    if was_esp_connected:
+                        try:
+                            ingest_telemetry_dict({'activity_status': 'CAMERA_OFFLINE', 'source': 'cv'})
+                        except Exception:
+                            pass
+                else:
+                    publish_frame(make_status_frame(cv2, np, 'Waiting for ESP32 Camera Stream...', 'Switch hotspot inti to 2.4 GHz band'))
+                sleep(1.5)
+                continue
+            active_source = target
+            if isinstance(target, str):
+                was_esp_connected = True
+
+        ret, frame = cap.read()
+        now = monotonic()
+        dt = max(1e-4, now - last_loop)
+        last_loop = now
+
+        if not ret:
+            cap.release()
+            cap = None
+            active_source = None
+            if isinstance(target, str):
+                publish_frame(make_status_frame(cv2, np, 'ESP32 Stream Disconnected', 'Reconnecting...'))
+                try:
+                    ingest_telemetry_dict({'activity_status': 'CAMERA_OFFLINE', 'source': 'cv'})
+                except Exception:
+                    pass
+            else:
+                publish_frame(make_status_frame(cv2, np, 'Waiting for ESP32 Camera Stream...', 'Switch hotspot inti to 2.4 GHz band'))
+            sleep(1.0)
+            continue
+
+        proc_frame = cv2.resize(frame, (640, 480))
+        gray = cv2.cvtColor(proc_frame, cv2.COLOR_BGR2GRAY)
+
+        is_flash = False
+        if prev_gray is not None:
+            diff = cv2.absdiff(prev_gray, gray)
+            if np.count_nonzero(diff > 35) > (gray.size * 0.75):
+                is_flash = True
+                fgbg.apply(proc_frame, learningRate=0.7)
+        prev_gray = gray
+
+        if is_flash:
+            raw_score = smoothed_score
+            fgmask = np.zeros((480, 640), dtype=np.uint8)
+        else:
+            fgmask = fgbg.apply(proc_frame)
+            fgmask = cv2.morphologyEx(fgmask, cv2.MORPH_OPEN, kernel)
+            fgmask = cv2.morphologyEx(fgmask, cv2.MORPH_DILATE, kernel)
+            raw_score = cv2.countNonZero(fgmask) / (fgmask.shape[0] * fgmask.shape[1])
+
+        instant_score = min(1.0, raw_score * 3.5)
+        smoothed_score = round(float((0.75 * smoothed_score) + (0.25 * instant_score)), 3)
+
+        fg_heat = np.count_nonzero(fgmask[mask_heat])
+        fg_mid = np.count_nonzero(fgmask[mask_mid])
+        fg_outer = np.count_nonzero(fgmask[mask_outer])
+        total_fg = fg_heat + fg_mid + fg_outer
+
+        if total_fg > 10:
+            heat_ratio = round(fg_heat / total_fg, 2)
+            mid_ratio = round(min(fg_mid / total_fg, max(0.0, 1.0 - heat_ratio)), 2)
+            outer_ratio = round(max(0.0, 1.0 - heat_ratio - mid_ratio), 2)
+        else:
+            heat_ratio, mid_ratio, outer_ratio = 0.35, 0.45, 0.20
+
+        left_fg = np.count_nonzero(fgmask[:, :cx])
+        right_fg = np.count_nonzero(fgmask[:, cx:])
+        asymmetry_index = round(abs(left_fg - right_fg) / max(1, left_fg + right_fg), 2)
+
+        if asymmetry_index >= 0.48 and heat_ratio < 0.60:
+            distribution_status, dist_color = 'ASYMMETRIC_DRAFT_CLUSTER', (0, 165, 255)
+        elif heat_ratio >= 0.60:
+            distribution_status, dist_color = 'HEAT_ZONE_HUDDLING', (0, 215, 255)
+        elif outer_ratio >= 0.50:
+            distribution_status, dist_color = 'PERIMETER_AVOIDANCE', (0, 0, 255)
+        else:
+            distribution_status, dist_color = 'EVEN_DISTRIBUTION', (0, 255, 0)
+
+        if smoothed_score < 0.05:
+            low_duration += dt
+            stampede_duration = max(0.0, stampede_duration - dt * 2)
+        elif smoothed_score > 0.45:
+            stampede_duration += dt
+            low_duration = max(0.0, low_duration - dt * 2)
+        else:
+            low_duration = max(0.0, low_duration - dt)
+            stampede_duration = max(0.0, stampede_duration - dt)
+
+        if low_duration >= 10.0:
+            current_status, status_color = 'LOW_ACTIVITY', (0, 215, 255)
+        elif stampede_duration >= 2.0:
+            current_status, status_color = 'HIGH_ACTIVITY_STAMPEDE', (0, 0, 255)
+        else:
+            current_status, status_color = 'NORMAL', (0, 255, 0)
+
+        if now - last_post >= 1.0:
+            try:
+                ingest_telemetry_dict({
+                    'activity_score': smoothed_score,
+                    'activity_status': current_status,
+                    'distribution_status': distribution_status,
+                    'huddling_ratio': heat_ratio,
+                    'asymmetry_index': asymmetry_index,
+                    'zones': {
+                        'heat_center': heat_ratio,
+                        'comfort_mid': mid_ratio,
+                        'outer_wall': outer_ratio,
+                    },
+                    'source': 'cv',
+                })
+            except Exception:
+                pass
+            last_post = now
+
+        cv2.circle(proc_frame, (cx, cy), r1, (0, 165, 255), 2)
+        cv2.circle(proc_frame, (cx, cy), r2, (100, 255, 100), 1)
+        overlay = proc_frame.copy()
+        cv2.rectangle(overlay, (10, 10), (490, 112), (15, 20, 15), -1)
+        cv2.addWeighted(overlay, 0.70, proc_frame, 0.30, 0, proc_frame)
+        cv2.putText(proc_frame, f'Motion: {smoothed_score:.3f} ({current_status})', (20, 38),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.56, status_color, 2, cv2.LINE_AA)
+        cv2.putText(proc_frame, f'Spatial: {distribution_status}', (20, 66),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.56, dist_color, 2, cv2.LINE_AA)
+        cv2.putText(proc_frame, f'Heat: {int(heat_ratio*100)}% | Mid: {int(mid_ratio*100)}% | Wall: {int(outer_ratio*100)}%',
+                    (20, 94), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (220, 220, 220), 1, cv2.LINE_AA)
+
+        ok, encoded = cv2.imencode('.jpg', proc_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+        if ok:
+            publish_frame(encoded.tobytes())
+
+
+@app.get('/api/stream')
+def video_stream():
+    def generate():
+        if not stream_worker_active:
+            import cv2
+            import numpy as np
+            frame = make_status_frame(cv2, np, 'PoultryGuard Stream Ready', 'Start app.py to enable live CV stream')
+            if frame:
+                yield b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + frame + b'\r\n'
+            return
+        while True:
+            with FRAME_CONDITION:
+                if latest_jpeg is None:
+                    FRAME_CONDITION.wait(timeout=0.5)
+                frame = latest_jpeg
+            if frame:
+                yield b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + frame + b'\r\n'
+            sleep(0.065)
+
+    return Response(generate(), mimetype='multipart/x-mixed-replace; boundary=frame')
+
+
+def start_background_services():
+    global stream_worker_active
+    stream_worker_active = True
+    Thread(target=udp_discovery_worker, daemon=True).start()
+    Thread(target=cv_stream_worker, daemon=True).start()
+
+
 if __name__ == '__main__':
+    start_background_services()
     # Local development only. No debug server exposed to the network.
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    app.run(host="0.0.0.0", port=5000, debug=False, threaded=True)

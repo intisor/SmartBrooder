@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include "esp_camera.h"
 #include <WiFi.h>
+#include <WiFiUdp.h>
 #include <HTTPClient.h>
 
 // ===========================
@@ -14,6 +15,10 @@
 const char *ssid = "inti";
 const char *password = "intisor5";
 const char *dashboard_url = "http://10.52.132.53:5000/api/temperature";
+const uint16_t udp_port = 5005;
+
+WiFiUDP udp;
+bool cameraServerStarted = false;
 
 // ===========================
 // DS18B20 1-Wire Pin (GPIO 2)
@@ -196,17 +201,23 @@ void setup() {
   WiFi.setSleep(false);
 
   Serial.print("WiFi connecting");
-  while (WiFi.status() != WL_CONNECTED) {
+  int attempts = 0;
+  while (WiFi.status() != WL_CONNECTED && attempts < 30) {
     delay(500);
     Serial.print(".");
+    attempts++;
   }
-  Serial.println("\nWiFi connected!");
 
-  startCameraServer();
-
-  Serial.print("Camera Stream Ready: http://");
-  Serial.print(WiFi.localIP());
-  Serial.println(":81/stream");
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("\nWiFi connected!");
+    startCameraServer();
+    cameraServerStarted = true;
+    Serial.print("Camera Stream Ready: http://");
+    Serial.print(WiFi.localIP());
+    Serial.println(":81/stream");
+  } else {
+    Serial.println("\n[WARN] WiFi 'inti' not found on 2.4GHz! Switch phone hotspot from 5GHz to 2.4GHz band.");
+  }
   Serial.println("Starting real-time DS18B20 temperature loop on GPIO 2...\n");
 }
 
@@ -214,21 +225,40 @@ void setup() {
 // Main Loop: Reads Real Temperature & Sends Telemetry (Camera runs in background)
 // ---------------------------------------------------------------------------
 void loop() {
+  if (WiFi.status() == WL_CONNECTED && !cameraServerStarted) {
+    Serial.println("\nWiFi connected!");
+    startCameraServer();
+    cameraServerStarted = true;
+    Serial.print("Camera Stream Ready: http://");
+    Serial.print(WiFi.localIP());
+    Serial.println(":81/stream");
+  }
+
   float tempC = 0.0f;
   if (readTemp(tempC)) {
     Serial.printf(">> [GPIO 2] REAL TEMP: %.2f °C", tempC);
     if (WiFi.status() == WL_CONNECTED) {
+      String streamUrl = "http://" + WiFi.localIP().toString() + ":81/stream";
+      String payload = "{\"temperature_c\":" + String(tempC, 2) + ",\"source\":\"sensor\",\"stream_url\":\"" + streamUrl + "\"}";
+
+      // Zero-config UDP broadcast (discovers Flask regardless of laptop IP changes)
+      udp.beginPacket(WiFi.broadcastIP(), udp_port);
+      udp.print(payload);
+      udp.endPacket();
+      Serial.printf(" | UDP -> %s:%u", WiFi.broadcastIP().toString().c_str(), udp_port);
+
       WiFiClient client;
       HTTPClient http;
       if (http.begin(client, dashboard_url)) {
-        http.setConnectTimeout(3000);
+        http.setConnectTimeout(1500);
+        http.setTimeout(1500);
         http.addHeader("Content-Type", "application/json");
-        String streamUrl = "http://" + WiFi.localIP().toString() + ":81/stream";
-        String payload = "{\"temperature_c\":" + String(tempC, 2) + ",\"source\":\"sensor\",\"stream_url\":\"" + streamUrl + "\"}";
         int code = http.POST(payload);
-        Serial.printf(" | Flask POST -> HTTP %d", code);
+        Serial.printf(" | HTTP %d", code);
         http.end();
       }
+    } else {
+      Serial.print(" | WiFi disconnected (2.4GHz needed)");
     }
     Serial.println();
   } else {

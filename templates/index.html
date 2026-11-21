@@ -299,13 +299,13 @@
             <h2>Live Overhead Brooder View</h2>
             <div class="camera-wrapper">
                 <div class="camera-status-pill">
-                    <span id="camera-pulse" class="pulse-dot offline"></span>
-                    <span id="camera-state">Searching for stream…</span>
+                    <span id="camera-pulse" class="pulse-dot"></span>
+                    <span id="camera-state">LIVE (Integrated CV Feed)</span>
                 </div>
-                <img id="live-stream-img" class="camera-stream" alt="Live overhead brooder feed">
+                <img id="live-stream-img" class="camera-stream" src="/api/stream" style="display:block;" alt="Live overhead brooder feed">
             </div>
             <p class="muted" style="margin-top:10px;font-size:12px;">
-                Top-down optical view auto-connecting over port 81. Used for automatic huddling and draft detection.
+                Top-down optical view served via Flask OpenCV stream (/api/stream) with automatic ESP32 discovery.
             </p>
         </section>
 
@@ -401,9 +401,9 @@
             <!-- Manual Stream Connection Fallback (hidden by default since it auto-connects) -->
             <form id="stream-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid #eef2ef;">
                 <span class="muted" style="font-weight:600;">Stream URL Override:</span>
-                <input id="stream-url" type="url" placeholder="http://ESP32-IP:81/stream" style="width:260px;">
+                <input id="stream-url" type="text" placeholder="/api/stream or http://ESP32-IP:81/stream" value="/api/stream" style="width:260px;">
                 <button type="submit">Connect URL</button>
-                <button id="mock-stream-btn" type="button">Local :81</button>
+                <button id="mock-stream-btn" type="button">Integrated Feed</button>
                 <button id="disconnect" type="button">Disconnect</button>
             </form>
         </div>
@@ -429,7 +429,8 @@ function localTime(timestamp) {
 
 const human = value => value ? value.replace(/_/g, ' ') : 'Not connected';
 let initial = true;
-let currentConnectedUrl = "";
+let currentConnectedUrl = "/api/stream";
+let manualDisconnect = false;
 
 // Auto Stream Discovery & Connection
 const image = el('live-stream-img');
@@ -445,16 +446,18 @@ function cameraFailure() {
 }
 
 function connectStream(href) {
-    if (!href || currentConnectedUrl === href) return;
+    if (!href) return;
     try {
-        const url = new URL(href);
+        const url = new URL(href, window.location.origin);
         if (!['http:', 'https:'].includes(url.protocol)) return;
-        currentConnectedUrl = url.href;
-        el('stream-url').value = url.href;
-        try { localStorage.setItem('pg_stream_url', url.href); } catch(_) {}
+        const nextSrc = href.startsWith('/') ? href : url.href;
+        if (currentConnectedUrl === nextSrc) return;
+        manualDisconnect = false;
+        currentConnectedUrl = nextSrc;
+        el('stream-url').value = nextSrc;
         clearTimeout(streamTimer);
-        cameraState.textContent = 'Connecting ' + url.hostname + '…';
-        image.src = url.href;
+        cameraState.textContent = nextSrc.startsWith('/') ? 'Connecting integrated CV feed…' : 'Connecting ' + url.hostname + '…';
+        image.src = nextSrc;
         image.style.display = 'block';
         cameraPulse.className = 'pulse-dot';
         streamTimer = setTimeout(cameraFailure, 10000);
@@ -465,7 +468,7 @@ image.addEventListener('load', () => {
     clearTimeout(streamTimer);
     image.style.display = 'block';
     cameraPulse.className = 'pulse-dot';
-    cameraState.textContent = 'LIVE (Port 81)';
+    cameraState.textContent = currentConnectedUrl.startsWith('/') ? 'LIVE (Integrated CV Feed)' : 'LIVE (Direct Stream)';
 });
 image.addEventListener('error', cameraFailure);
 
@@ -519,9 +522,10 @@ el('stream-form').addEventListener('submit', event => {
     event.preventDefault();
     connectStream(el('stream-url').value);
 });
-el('mock-stream-btn').addEventListener('click', () => connectStream('http://127.0.0.1:81/stream'));
+el('mock-stream-btn').addEventListener('click', () => connectStream('/api/stream'));
 el('disconnect').addEventListener('click', () => {
     clearTimeout(streamTimer);
+    manualDisconnect = true;
     image.removeAttribute('src');
     image.style.display = 'none';
     currentConnectedUrl = "";
@@ -533,13 +537,9 @@ el('disconnect').addEventListener('click', () => {
 function show(data) {
     el('system-badge').textContent = data.mode;
     
-    // Auto-connect to camera stream out-of-the-box
-    if (data.stream_url) {
-        connectStream(data.stream_url);
-    } else if (!currentConnectedUrl) {
-        const saved = localStorage.getItem('pg_stream_url');
-        if (saved) connectStream(saved);
-        else connectStream('http://127.0.0.1:81/stream');
+    // Always default to unified integrated /api/stream out of the box
+    if (!currentConnectedUrl && !manualDisconnect) {
+        connectStream('/api/stream');
     }
 
     // Prescriptive banner styling
