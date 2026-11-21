@@ -28,15 +28,24 @@ void startCameraServer();
 void setupLedFlash();
 
 // ---------------------------------------------------------------------------
-// Low-Level DS18B20 1-Wire Driver
+// Low-Level DS18B20 1-Wire Driver (Hardware Open-Drain + Auto-Scan)
 // ---------------------------------------------------------------------------
+int dsPin = DS_PIN;
+const int SCAN_PINS[] = {2, 14, 1, 21, 47, 48};
+const int NUM_SCAN_PINS = sizeof(SCAN_PINS) / sizeof(SCAN_PINS[0]);
+
+inline void initBusPin(int pin) {
+    dsPin = pin;
+    pinMode(dsPin, OUTPUT_OPEN_DRAIN);
+    digitalWrite(dsPin, HIGH);
+}
+
 inline void busLow() {
-    pinMode(DS_PIN, OUTPUT);
-    digitalWrite(DS_PIN, LOW);
+    digitalWrite(dsPin, LOW);
 }
 
 inline void busRelease() {
-    pinMode(DS_PIN, INPUT_PULLUP);
+    digitalWrite(dsPin, HIGH);
 }
 
 bool dsReset() {
@@ -44,7 +53,7 @@ bool dsReset() {
     delayMicroseconds(480);
     busRelease();
     delayMicroseconds(70);
-    bool ok = (digitalRead(DS_PIN) == LOW);
+    bool ok = (digitalRead(dsPin) == LOW);
     delayMicroseconds(410);
     return ok;
 }
@@ -54,15 +63,15 @@ void dsWriteByte(uint8_t d) {
         noInterrupts();
         busLow();
         if ((d >> i) & 1) {
-            delayMicroseconds(6);
+            delayMicroseconds(3);
             busRelease();
             interrupts();
-            delayMicroseconds(64);
+            delayMicroseconds(60);
         } else {
             delayMicroseconds(60);
             busRelease();
             interrupts();
-            delayMicroseconds(10);
+            delayMicroseconds(5);
         }
     }
 }
@@ -72,19 +81,19 @@ uint8_t dsReadByte() {
     for (int i = 0; i < 8; i++) {
         noInterrupts();
         busLow();
-        delayMicroseconds(3);
+        delayMicroseconds(2);
         busRelease();
-        delayMicroseconds(9);
-        if (digitalRead(DS_PIN)) {
+        delayMicroseconds(10);
+        if (digitalRead(dsPin)) {
             d |= (1 << i);
         }
         interrupts();
-        delayMicroseconds(53);
+        delayMicroseconds(50);
     }
     return d;
 }
 
-bool readTemp(float &outTempC) {
+bool readTempOnCurrentPin(float &outTempC) {
     if (!dsReset()) return false;
     dsWriteByte(0xCC); // Skip ROM
     dsWriteByte(0x44); // Convert temperature
@@ -95,8 +104,11 @@ bool readTemp(float &outTempC) {
     dsWriteByte(0xBE); // Read Scratchpad
 
     uint8_t sp[9], crc = 0;
+    bool all00 = true, allFF = true;
     for (int i = 0; i < 9; i++) {
         sp[i] = dsReadByte();
+        if (sp[i] != 0x00) all00 = false;
+        if (sp[i] != 0xFF) allFF = false;
         if (i < 8) {
             uint8_t b = sp[i];
             for (int j = 0; j < 8; j++) {
@@ -108,11 +120,24 @@ bool readTemp(float &outTempC) {
         }
     }
 
-    if (crc != sp[8]) return false;
+    if (all00 || allFF || crc != sp[8]) return false;
 
     int16_t raw = (sp[1] << 8) | sp[0];
     outTempC = (float)raw / 16.0f;
     return (outTempC > -40.0f && outTempC < 125.0f && outTempC != 85.0f);
+}
+
+bool readTemp(float &outTempC) {
+    if (readTempOnCurrentPin(outTempC)) return true;
+    for (int i = 0; i < NUM_SCAN_PINS; i++) {
+        initBusPin(SCAN_PINS[i]);
+        if (dsReset() && readTempOnCurrentPin(outTempC)) {
+            Serial.printf("[DS18B20] Locked onto GPIO %d\n", dsPin);
+            return true;
+        }
+    }
+    initBusPin(DS_PIN);
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -125,7 +150,7 @@ void setup() {
     Serial.println(" PoultryGuard PlatformIO ESP32-S3 Unified Node");
     Serial.println("=============================================");
 
-    busRelease();
+    initBusPin(DS_PIN);
 
     camera_config_t config;
     config.ledc_channel = LEDC_CHANNEL_0;
@@ -233,18 +258,26 @@ void loop() {
     }
 
     float tempC = 0.0f;
-    if (readTemp(tempC)) {
-        Serial.printf(">> [GPIO 2] REAL TEMP: %.2f °C", tempC);
-        if (WiFi.status() == WL_CONNECTED) {
-            String streamUrl = "http://" + WiFi.localIP().toString() + ":81/stream";
-            String payload = "{\"temperature_c\":" + String(tempC, 2) + ",\"source\":\"sensor\",\"stream_url\":\"" + streamUrl + "\"}";
+    bool tempOk = readTemp(tempC);
+    if (tempOk) {
+        Serial.printf(">> [GPIO %d] REAL TEMP: %.2f °C", dsPin, tempC);
+    } else {
+        Serial.print("[WARN] DS18B20 read failed (scanned GPIO 2,14,1,21,47,48)");
+    }
 
-            // Zero-config UDP broadcast (discovers Flask regardless of laptop IP changes)
-            udp.beginPacket(WiFi.broadcastIP(), udp_port);
-            udp.print(payload);
-            udp.endPacket();
-            Serial.printf(" | UDP -> %s:%u", WiFi.broadcastIP().toString().c_str(), udp_port);
+    if (WiFi.status() == WL_CONNECTED) {
+        String streamUrl = "http://" + WiFi.localIP().toString() + ":81/stream";
+        String payload = tempOk
+            ? "{\"temperature_c\":" + String(tempC, 2) + ",\"source\":\"sensor\",\"stream_url\":\"" + streamUrl + "\"}"
+            : "{\"stream_url\":\"" + streamUrl + "\"}";
 
+        // Zero-config UDP broadcast (discovers Flask & ESP32 stream even without temp)
+        udp.beginPacket(WiFi.broadcastIP(), udp_port);
+        udp.print(payload);
+        udp.endPacket();
+        Serial.printf(" | UDP -> %s:%u", WiFi.broadcastIP().toString().c_str(), udp_port);
+
+        if (tempOk) {
             WiFiClient client;
             HTTPClient http;
             if (http.begin(client, dashboard_url)) {
@@ -255,13 +288,11 @@ void loop() {
                 Serial.printf(" | HTTP %d", code);
                 http.end();
             }
-        } else {
-            Serial.print(" | WiFi disconnected (2.4GHz needed)");
         }
-        Serial.println();
     } else {
-        Serial.println("[WARN] DS18B20 sensor read failed on GPIO 2. Check wiring & 4.7k resistor.");
+        Serial.print(" | WiFi disconnected (2.4GHz needed)");
     }
+    Serial.println();
 
     delay(2000); // 2-second telemetry interval
 }

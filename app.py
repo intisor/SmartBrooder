@@ -6,6 +6,7 @@ from math import isfinite
 import socket
 from threading import Condition, RLock, Thread
 from time import monotonic, sleep
+from urllib.request import urlopen
 from flask import Flask, Response, jsonify, render_template, request
 
 app = Flask(__name__)
@@ -393,189 +394,187 @@ def udp_discovery_worker():
             raw, addr = sock.recvfrom(4096)
             payload = json.loads(raw.decode('utf-8'))
             if isinstance(payload, dict):
-                if 'stream_url' not in payload and addr[0] not in ('127.0.0.1', '::1'):
-                    payload['stream_url'] = f'http://{addr[0]}:81/stream'
-                ingest_telemetry_dict(payload)
+                stream_url = payload.get('stream_url')
+                if not stream_url and addr[0] not in ('127.0.0.1', '::1'):
+                    stream_url = f'http://{addr[0]}:81/stream'
+                if isinstance(stream_url, str) and stream_url.startswith(('http://', 'https://')):
+                    with LOCK:
+                        state['stream_url'] = stream_url
+                if 'temperature' in payload or 'temperature_c' in payload:
+                    ingest_telemetry_dict(payload)
         except Exception:
             pass
 
 
+def iter_mjpeg_frames(url, cv2, np, timeout=5.0):
+    """Read multipart MJPEG stream directly over HTTP without FFmpeg 30s stalls."""
+    with urlopen(url, timeout=timeout) as resp:
+        buf = bytearray()
+        while True:
+            chunk = resp.read(4096)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            while True:
+                start = buf.find(b'\xff\xd8')
+                end = buf.find(b'\xff\xd9', start + 2) if start != -1 else -1
+                if start != -1 and end != -1:
+                    jpg = bytes(buf[start:end + 2])
+                    del buf[:end + 2]
+                    frame = cv2.imdecode(np.frombuffer(jpg, dtype=np.uint8), cv2.IMREAD_COLOR)
+                    if frame is not None:
+                        yield frame
+                else:
+                    if len(buf) > 524288:
+                        buf.clear()
+                    break
+
+
 def cv_stream_worker():
-    """Ingest ESP32 or local webcam frames, run concentric zone CV, and publish annotated MJPEG."""
+    """Ingest ESP32 camera stream exclusively, run concentric zone CV, and publish annotated MJPEG."""
     import cv2
     import numpy as np
 
-    publish_frame(make_status_frame(cv2, np, 'Searching for ESP32 / Camera...', 'Hotspot inti must use 2.4 GHz band'))
+    publish_frame(make_status_frame(cv2, np, 'Waiting for ESP32 Camera Stream...', 'Discovering ESP32 on 2.4 GHz Wi-Fi...'))
     mask_heat, mask_mid, mask_outer, (cx, cy, r1, r2) = create_concentric_masks(np)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-
-    cap = None
-    active_source = None
     was_esp_connected = False
-    fgbg = cv2.createBackgroundSubtractorMOG2(history=300, varThreshold=25, detectShadows=False)
-    prev_gray = None
-    smoothed_score = 0.0
-    low_duration = 0.0
-    stampede_duration = 0.0
-    last_loop = monotonic()
-    last_post = 0.0
 
     while True:
         with LOCK:
             desired_url = state.get('stream_url')
-        target = desired_url if desired_url else 0
-
-        if cap is None or (desired_url and active_source != desired_url):
-            if cap is not None:
-                cap.release()
-                cap = None
-            fgbg = cv2.createBackgroundSubtractorMOG2(history=300, varThreshold=25, detectShadows=False)
-            prev_gray = None
-            smoothed_score = 0.0
-            low_duration = 0.0
-            stampede_duration = 0.0
-
-            cap = cv2.VideoCapture(target)
-            if isinstance(target, str):
-                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            if not cap.isOpened():
-                cap.release()
-                cap = None
-                active_source = None
-                if isinstance(target, str):
-                    publish_frame(make_status_frame(cv2, np, 'Connecting to ESP32 Camera...', target))
-                    if was_esp_connected:
-                        try:
-                            ingest_telemetry_dict({'activity_status': 'CAMERA_OFFLINE', 'source': 'cv'})
-                        except Exception:
-                            pass
-                else:
-                    publish_frame(make_status_frame(cv2, np, 'Waiting for ESP32 Camera Stream...', 'Switch hotspot inti to 2.4 GHz band'))
-                sleep(1.5)
-                continue
-            active_source = target
-            if isinstance(target, str):
-                was_esp_connected = True
-
-        ret, frame = cap.read()
-        now = monotonic()
-        dt = max(1e-4, now - last_loop)
-        last_loop = now
-
-        if not ret:
-            cap.release()
-            cap = None
-            active_source = None
-            if isinstance(target, str):
-                publish_frame(make_status_frame(cv2, np, 'ESP32 Stream Disconnected', 'Reconnecting...'))
-                try:
-                    ingest_telemetry_dict({'activity_status': 'CAMERA_OFFLINE', 'source': 'cv'})
-                except Exception:
-                    pass
-            else:
-                publish_frame(make_status_frame(cv2, np, 'Waiting for ESP32 Camera Stream...', 'Switch hotspot inti to 2.4 GHz band'))
+        if not desired_url:
+            publish_frame(make_status_frame(cv2, np, 'Waiting for ESP32 Camera Stream...', 'Discovering ESP32 on 2.4 GHz Wi-Fi...'))
             sleep(1.0)
             continue
 
-        proc_frame = cv2.resize(frame, (640, 480))
-        gray = cv2.cvtColor(proc_frame, cv2.COLOR_BGR2GRAY)
+        fgbg = cv2.createBackgroundSubtractorMOG2(history=300, varThreshold=25, detectShadows=False)
+        prev_gray = None
+        smoothed_score = 0.0
+        low_duration = 0.0
+        stampede_duration = 0.0
+        last_loop = monotonic()
+        last_post = 0.0
 
-        is_flash = False
-        if prev_gray is not None:
-            diff = cv2.absdiff(prev_gray, gray)
-            if np.count_nonzero(diff > 35) > (gray.size * 0.75):
-                is_flash = True
-                fgbg.apply(proc_frame, learningRate=0.7)
-        prev_gray = gray
+        try:
+            for frame in iter_mjpeg_frames(desired_url, cv2, np):
+                with LOCK:
+                    if state.get('stream_url') != desired_url:
+                        break
+                was_esp_connected = True
+                now = monotonic()
+                dt = max(1e-4, now - last_loop)
+                last_loop = now
 
-        if is_flash:
-            raw_score = smoothed_score
-            fgmask = np.zeros((480, 640), dtype=np.uint8)
-        else:
-            fgmask = fgbg.apply(proc_frame)
-            fgmask = cv2.morphologyEx(fgmask, cv2.MORPH_OPEN, kernel)
-            fgmask = cv2.morphologyEx(fgmask, cv2.MORPH_DILATE, kernel)
-            raw_score = cv2.countNonZero(fgmask) / (fgmask.shape[0] * fgmask.shape[1])
+                proc_frame = cv2.resize(frame, (640, 480))
+                gray = cv2.cvtColor(proc_frame, cv2.COLOR_BGR2GRAY)
 
-        instant_score = min(1.0, raw_score * 3.5)
-        smoothed_score = round(float((0.75 * smoothed_score) + (0.25 * instant_score)), 3)
+                is_flash = False
+                if prev_gray is not None:
+                    diff = cv2.absdiff(prev_gray, gray)
+                    if np.count_nonzero(diff > 35) > (gray.size * 0.75):
+                        is_flash = True
+                        fgbg.apply(proc_frame, learningRate=0.7)
+                prev_gray = gray
 
-        fg_heat = np.count_nonzero(fgmask[mask_heat])
-        fg_mid = np.count_nonzero(fgmask[mask_mid])
-        fg_outer = np.count_nonzero(fgmask[mask_outer])
-        total_fg = fg_heat + fg_mid + fg_outer
+                if is_flash:
+                    raw_score = smoothed_score
+                    fgmask = np.zeros((480, 640), dtype=np.uint8)
+                else:
+                    fgmask = fgbg.apply(proc_frame)
+                    fgmask = cv2.morphologyEx(fgmask, cv2.MORPH_OPEN, kernel)
+                    fgmask = cv2.morphologyEx(fgmask, cv2.MORPH_DILATE, kernel)
+                    raw_score = cv2.countNonZero(fgmask) / (fgmask.shape[0] * fgmask.shape[1])
 
-        if total_fg > 10:
-            heat_ratio = round(fg_heat / total_fg, 2)
-            mid_ratio = round(min(fg_mid / total_fg, max(0.0, 1.0 - heat_ratio)), 2)
-            outer_ratio = round(max(0.0, 1.0 - heat_ratio - mid_ratio), 2)
-        else:
-            heat_ratio, mid_ratio, outer_ratio = 0.35, 0.45, 0.20
+                instant_score = min(1.0, raw_score * 3.5)
+                smoothed_score = round(float((0.75 * smoothed_score) + (0.25 * instant_score)), 3)
 
-        left_fg = np.count_nonzero(fgmask[:, :cx])
-        right_fg = np.count_nonzero(fgmask[:, cx:])
-        asymmetry_index = round(abs(left_fg - right_fg) / max(1, left_fg + right_fg), 2)
+                fg_heat = np.count_nonzero(fgmask[mask_heat])
+                fg_mid = np.count_nonzero(fgmask[mask_mid])
+                fg_outer = np.count_nonzero(fgmask[mask_outer])
+                total_fg = fg_heat + fg_mid + fg_outer
 
-        if asymmetry_index >= 0.48 and heat_ratio < 0.60:
-            distribution_status, dist_color = 'ASYMMETRIC_DRAFT_CLUSTER', (0, 165, 255)
-        elif heat_ratio >= 0.60:
-            distribution_status, dist_color = 'HEAT_ZONE_HUDDLING', (0, 215, 255)
-        elif outer_ratio >= 0.50:
-            distribution_status, dist_color = 'PERIMETER_AVOIDANCE', (0, 0, 255)
-        else:
-            distribution_status, dist_color = 'EVEN_DISTRIBUTION', (0, 255, 0)
+                if total_fg > 10:
+                    heat_ratio = round(fg_heat / total_fg, 2)
+                    mid_ratio = round(min(fg_mid / total_fg, max(0.0, 1.0 - heat_ratio)), 2)
+                    outer_ratio = round(max(0.0, 1.0 - heat_ratio - mid_ratio), 2)
+                else:
+                    heat_ratio, mid_ratio, outer_ratio = 0.35, 0.45, 0.20
 
-        if smoothed_score < 0.05:
-            low_duration += dt
-            stampede_duration = max(0.0, stampede_duration - dt * 2)
-        elif smoothed_score > 0.45:
-            stampede_duration += dt
-            low_duration = max(0.0, low_duration - dt * 2)
-        else:
-            low_duration = max(0.0, low_duration - dt)
-            stampede_duration = max(0.0, stampede_duration - dt)
+                left_fg = np.count_nonzero(fgmask[:, :cx])
+                right_fg = np.count_nonzero(fgmask[:, cx:])
+                asymmetry_index = round(abs(left_fg - right_fg) / max(1, left_fg + right_fg), 2)
 
-        if low_duration >= 10.0:
-            current_status, status_color = 'LOW_ACTIVITY', (0, 215, 255)
-        elif stampede_duration >= 2.0:
-            current_status, status_color = 'HIGH_ACTIVITY_STAMPEDE', (0, 0, 255)
-        else:
-            current_status, status_color = 'NORMAL', (0, 255, 0)
+                if asymmetry_index >= 0.48 and heat_ratio < 0.60:
+                    distribution_status, dist_color = 'ASYMMETRIC_DRAFT_CLUSTER', (0, 165, 255)
+                elif heat_ratio >= 0.60:
+                    distribution_status, dist_color = 'HEAT_ZONE_HUDDLING', (0, 215, 255)
+                elif outer_ratio >= 0.50:
+                    distribution_status, dist_color = 'PERIMETER_AVOIDANCE', (0, 0, 255)
+                else:
+                    distribution_status, dist_color = 'EVEN_DISTRIBUTION', (0, 255, 0)
 
-        if now - last_post >= 1.0:
+                if smoothed_score < 0.05:
+                    low_duration += dt
+                    stampede_duration = max(0.0, stampede_duration - dt * 2)
+                elif smoothed_score > 0.45:
+                    stampede_duration += dt
+                    low_duration = max(0.0, low_duration - dt * 2)
+                else:
+                    low_duration = max(0.0, low_duration - dt)
+                    stampede_duration = max(0.0, stampede_duration - dt)
+
+                if low_duration >= 10.0:
+                    current_status, status_color = 'LOW_ACTIVITY', (0, 215, 255)
+                elif stampede_duration >= 2.0:
+                    current_status, status_color = 'HIGH_ACTIVITY_STAMPEDE', (0, 0, 255)
+                else:
+                    current_status, status_color = 'NORMAL', (0, 255, 0)
+
+                if now - last_post >= 1.0:
+                    try:
+                        ingest_telemetry_dict({
+                            'activity_score': smoothed_score,
+                            'activity_status': current_status,
+                            'distribution_status': distribution_status,
+                            'huddling_ratio': heat_ratio,
+                            'asymmetry_index': asymmetry_index,
+                            'zones': {
+                                'heat_center': heat_ratio,
+                                'comfort_mid': mid_ratio,
+                                'outer_wall': outer_ratio,
+                            },
+                            'source': 'cv',
+                        })
+                    except Exception:
+                        pass
+                    last_post = now
+
+                cv2.circle(proc_frame, (cx, cy), r1, (0, 165, 255), 2)
+                cv2.circle(proc_frame, (cx, cy), r2, (100, 255, 100), 1)
+                overlay = proc_frame.copy()
+                cv2.rectangle(overlay, (10, 10), (490, 112), (15, 20, 15), -1)
+                cv2.addWeighted(overlay, 0.70, proc_frame, 0.30, 0, proc_frame)
+                cv2.putText(proc_frame, f'Motion: {smoothed_score:.3f} ({current_status})', (20, 38),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.56, status_color, 2, cv2.LINE_AA)
+                cv2.putText(proc_frame, f'Spatial: {distribution_status}', (20, 66),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.56, dist_color, 2, cv2.LINE_AA)
+                cv2.putText(proc_frame, f'Heat: {int(heat_ratio*100)}% | Mid: {int(mid_ratio*100)}% | Wall: {int(outer_ratio*100)}%',
+                            (20, 94), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (220, 220, 220), 1, cv2.LINE_AA)
+
+                ok, encoded = cv2.imencode('.jpg', proc_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+                if ok:
+                    publish_frame(encoded.tobytes())
+        except Exception:
+            pass
+
+        publish_frame(make_status_frame(cv2, np, 'Connecting to ESP32 Camera...', desired_url))
+        if was_esp_connected:
             try:
-                ingest_telemetry_dict({
-                    'activity_score': smoothed_score,
-                    'activity_status': current_status,
-                    'distribution_status': distribution_status,
-                    'huddling_ratio': heat_ratio,
-                    'asymmetry_index': asymmetry_index,
-                    'zones': {
-                        'heat_center': heat_ratio,
-                        'comfort_mid': mid_ratio,
-                        'outer_wall': outer_ratio,
-                    },
-                    'source': 'cv',
-                })
+                ingest_telemetry_dict({'activity_status': 'CAMERA_OFFLINE', 'source': 'cv'})
             except Exception:
                 pass
-            last_post = now
-
-        cv2.circle(proc_frame, (cx, cy), r1, (0, 165, 255), 2)
-        cv2.circle(proc_frame, (cx, cy), r2, (100, 255, 100), 1)
-        overlay = proc_frame.copy()
-        cv2.rectangle(overlay, (10, 10), (490, 112), (15, 20, 15), -1)
-        cv2.addWeighted(overlay, 0.70, proc_frame, 0.30, 0, proc_frame)
-        cv2.putText(proc_frame, f'Motion: {smoothed_score:.3f} ({current_status})', (20, 38),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.56, status_color, 2, cv2.LINE_AA)
-        cv2.putText(proc_frame, f'Spatial: {distribution_status}', (20, 66),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.56, dist_color, 2, cv2.LINE_AA)
-        cv2.putText(proc_frame, f'Heat: {int(heat_ratio*100)}% | Mid: {int(mid_ratio*100)}% | Wall: {int(outer_ratio*100)}%',
-                    (20, 94), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (220, 220, 220), 1, cv2.LINE_AA)
-
-        ok, encoded = cv2.imencode('.jpg', proc_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
-        if ok:
-            publish_frame(encoded.tobytes())
+        sleep(1.5)
 
 
 @app.get('/api/stream')
