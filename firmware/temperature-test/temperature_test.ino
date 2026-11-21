@@ -9,7 +9,7 @@ const char* WIFI_NAME = "inti";
 const char* WIFI_PASSWORD = "intisor5";
 
 // Flask server endpoint (Your Laptop's IP)
-const char* SERVER_URL = "http://10.166.254.53:5000/api/temperature";
+const char* SERVER_URL = "http://10.52.132.53:5000/api/temperature";
 
 // Pins to automatically scan for the DS18B20 sensor
 const int SCAN_PINS[] = {2, 14, 4, 1, 21};

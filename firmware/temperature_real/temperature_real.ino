@@ -8,7 +8,7 @@
 
 const char* WIFI_NAME = "inti";
 const char* WIFI_PASS = "intisor5";
-const char* URL = "http://10.166.254.53:5000/api/temperature";
+const char* URL = "http://10.52.132.53:5000/api/temperature";
 
 // Robust 1-Wire low-level routines:
 // Pull low: switch to OUTPUT and write LOW

@@ -11,7 +11,7 @@
 // ===========================================================================
 const char *ssid = "inti";
 const char *password = "intisor5";
-const char *dashboard_url = "http://10.166.254.53:5000/api/temperature";
+const char *dashboard_url = "http://10.52.132.53:5000/api/temperature";
 
 // ===========================================================================
 // DS18B20 1-Wire Pin Assignment: GPIO 2
@@ -221,7 +221,8 @@ void loop() {
             if (http.begin(client, dashboard_url)) {
                 http.setConnectTimeout(3000);
                 http.addHeader("Content-Type", "application/json");
-                String payload = "{\"temperature_c\":" + String(tempC, 2) + ",\"source\":\"sensor\"}";
+                String streamUrl = "http://" + WiFi.localIP().toString() + ":81/stream";
+                String payload = "{\"temperature_c\":" + String(tempC, 2) + ",\"source\":\"sensor\",\"stream_url\":\"" + streamUrl + "\"}";
                 int code = http.POST(payload);
                 Serial.printf(" | Flask POST -> HTTP %d", code);
                 http.end();

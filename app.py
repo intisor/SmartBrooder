@@ -17,6 +17,7 @@ state = {'temperature': None,
          'distribution_status': None, 'huddling_ratio': None, 'asymmetry_index': None,
          'zones': None, 'chick_age_days': 3, 'range_mode': 'test',
          'test_min': 32.0, 'test_max': 35.0, 'heater_mode': 'auto', 'manual_heater': 'OFF',
+         'stream_url': None,
          'temperature_received_at': None, 'vision_received_at': None,
          'temperature_source': None, 'vision_source': None}
 # Each vision field has its own clock: partial posts cannot refresh old metrics.
@@ -180,7 +181,7 @@ def snapshot():
                   vision_freshness=freshness('vision'), alerts=alerts, mode=mode,
                   stale_after_seconds=STALE_SECONDS, diagnosis=diagnosis, directive=directive,
                   heater_command=heater_command, relay_active=(heater_command == 'ON'),
-                  heater_action=heater_action)
+                  heater_action=heater_action, stream_url=state.get('stream_url'))
     return result
 
 
@@ -201,7 +202,7 @@ def get_telemetry():
 
 
 def receive(data, temperature_only=False):
-    allowed = {'temperature', 'temperature_c', 'source', 'timestamp'} | (set() if temperature_only else VISION_FIELDS)
+    allowed = {'temperature', 'temperature_c', 'stream_url', 'source', 'timestamp'} | (set() if temperature_only else VISION_FIELDS)
     if set(data) - allowed:
         raise ValueError('Unknown fields: ' + ', '.join(sorted(set(data) - allowed)))
     if 'temperature' in data and 'temperature_c' in data:
@@ -210,6 +211,10 @@ def receive(data, temperature_only=False):
     for key, value in data.items():
         if key in {'temperature', 'temperature_c'}:
             updates['temperature'] = number(value, key, -55, 125)
+        elif key == 'stream_url':
+            if not isinstance(value, str) or not value.startswith(('http://', 'https://')):
+                raise ValueError('stream_url must be a valid http or https URL.')
+            updates['stream_url'] = value
         elif key in {'activity_score', 'huddling_ratio', 'asymmetry_index'}:
             updates[key] = number(value, key, 0, 1)
         elif key in {'activity_status', 'distribution_status'}:
@@ -236,6 +241,9 @@ def receive(data, temperature_only=False):
         raise ValueError('source must be simulated, sensor or cv.')
     if source == 'cv' and 'temperature' in updates or source == 'sensor' and VISION_FIELDS & updates.keys():
         raise ValueError('Use separate sensor and CV requests for their respective fields.')
+    # Auto-discover ESP32 camera stream URL if incoming request is from hardware and not already set
+    if 'stream_url' not in updates and request.remote_addr and request.remote_addr not in ('127.0.0.1', 'localhost', '::1'):
+        updates['stream_url'] = f"http://{request.remote_addr}:81/stream"
     if 'timestamp' in data:
         timestamp = data['timestamp']
         if not isinstance(timestamp, str):

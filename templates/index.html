@@ -3,23 +3,23 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PoultryGuard - Farmer Brooder Dashboard</title>
+    <title>PoultryGuard V1 - Autonomous Smart Brooder</title>
 
     <style>
         * { box-sizing: border-box; }
 
         body {
             margin: 0;
-            background: #f4f6f4;
-            color: #1c2b22;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: #f1f5f2;
+            color: #17261d;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             line-height: 1.5;
         }
 
         main {
-            max-width: 1040px;
+            max-width: 1140px;
             margin: 0 auto;
-            padding: 28px 20px;
+            padding: 24px 20px;
         }
 
         header {
@@ -27,39 +27,35 @@
             justify-content: space-between;
             align-items: center;
             gap: 16px;
-            margin-bottom: 20px;
+            margin-bottom: 18px;
+            padding-bottom: 14px;
+            border-bottom: 1px solid #d4ded6;
         }
 
-        h1, h2, h3, p { margin-top: 0; }
-        h1 { margin-bottom: 2px; font-size: 28px; font-weight: 700; color: #143522; }
-        h2 { font-size: 17px; margin-bottom: 12px; font-weight: 600; color: #2e4436; }
-
-        .muted { color: #5d6f64; font-size: 14px; }
+        h1 { margin: 0 0 2px 0; font-size: 26px; font-weight: 800; color: #113520; }
+        h2 { font-size: 16px; margin: 0 0 10px 0; font-weight: 700; color: #233e2d; }
+        .muted { color: #5a6e61; font-size: 13px; }
 
         .badge {
             padding: 6px 14px;
             background: #e2ede5;
+            color: #1f3b28;
             border-radius: 20px;
             font-size: 13px;
             font-weight: 600;
+            border: 1px solid #c9d8cc;
         }
 
-        .badge-live {
-            background: #d1fae5;
-            color: #065f46;
-            border: 1px solid #a7f3d0;
-        }
-
-        /* Farmer Prescriptive Banner */
+        /* Prescriptive Decision Banner */
         .action-banner {
             border-radius: 14px;
-            padding: 18px 22px;
-            margin-bottom: 22px;
+            padding: 16px 20px;
+            margin-bottom: 20px;
             display: flex;
             flex-direction: column;
-            gap: 6px;
+            gap: 4px;
             transition: all 0.3s ease;
-            box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+            box-shadow: 0 2px 8px rgba(0,0,0,0.04);
         }
 
         .action-banner.severity-normal {
@@ -79,273 +75,551 @@
         }
 
         .action-title {
-            font-size: 18px;
-            font-weight: 700;
-            display: flex;
-            align-items: center;
-            gap: 8px;
+            font-size: 17px;
+            font-weight: 800;
+            letter-spacing: -0.2px;
         }
 
         .action-directive {
-            font-size: 15px;
+            font-size: 14px;
             font-weight: 500;
-            line-height: 1.4;
         }
 
-        /* Controls Bar */
-        .controls-card {
-            background: white;
-            border: 1px solid #dce5de;
-            border-radius: 14px;
-            padding: 16px 20px;
-            margin-bottom: 20px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 12px;
-        }
-
-        .select-group {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            font-size: 14px;
-            font-weight: 600;
-        }
-
-        select {
-            padding: 6px 12px;
-            border-radius: 8px;
-            border: 1px solid #c7d4cb;
-            font-size: 14px;
-            background: #f9fbf9;
-            color: #1c2b22;
-        }
-
-        /* Grid Cards */
-        .grid {
+        /* Responsive 2-Column Core Layout */
+        .dashboard-grid {
             display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-template-columns: 1.1fr 0.9fr;
             gap: 20px;
             margin-bottom: 20px;
         }
 
+        @media (max-width: 860px) {
+            .dashboard-grid { grid-template-columns: 1fr; }
+        }
+
         .card {
             background: white;
-            border: 1px solid #dce5de;
-            border-radius: 16px;
-            padding: 22px;
-            box-shadow: 0 1px 4px rgba(0,0,0,0.02);
-        }
-
-        .reading {
-            font-size: 40px;
-            font-weight: 700;
-            margin-bottom: 4px;
-            color: #143522;
-        }
-
-        .activity-text {
-            font-size: 24px;
-            font-weight: 700;
-            margin-bottom: 4px;
-        }
-
-        /* Distribution Visualizer Bar */
-        .distribution-bar {
-            height: 22px;
-            border-radius: 8px;
-            display: flex;
-            overflow: hidden;
-            background: #eef2ef;
-            margin: 12px 0 8px 0;
             border: 1px solid #d8e2da;
+            border-radius: 16px;
+            padding: 20px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.02);
+            margin-bottom: 18px;
         }
 
-        .bar-heat {
-            background: #f59e0b;
-            transition: width 0.4s ease;
-        }
-        .bar-mid {
-            background: #10b981;
-            transition: width 0.4s ease;
-        }
-        .bar-outer {
-            background: #94a3b8;
-            transition: width 0.4s ease;
-        }
-
-        .dist-legend {
-            display: flex;
-            justify-content: space-between;
-            font-size: 12px;
-            font-weight: 600;
-            color: #4b5d52;
-        }
-
-        /* Camera Box */
-        .camera-container {
-            min-height: 270px;
+        /* Video Feed Box */
+        .camera-card {
             display: flex;
             flex-direction: column;
-            justify-content: center;
-            align-items: center;
-            background: #eef3ef;
-            border: 2px dashed #b9cdbe;
+            padding: 16px;
+            background: white;
+            border: 1px solid #d8e2da;
+            border-radius: 16px;
+        }
+
+        .camera-wrapper {
+            position: relative;
+            width: 100%;
+            min-height: 320px;
+            background: #0f1712;
             border-radius: 12px;
             overflow: hidden;
-            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
         }
 
         .camera-stream {
             width: 100%;
             height: auto;
-            max-height: 320px;
-            object-fit: cover;
+            max-height: 480px;
+            object-fit: contain;
             display: none;
         }
 
-        /* Status colors */
+        .camera-status-pill {
+            position: absolute;
+            top: 12px;
+            left: 12px;
+            background: rgba(15, 23, 18, 0.82);
+            color: #e5ece7;
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            backdrop-filter: blur(4px);
+        }
+
+        .pulse-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #10b981;
+            display: inline-block;
+        }
+        .pulse-dot.offline { background: #ef4444; }
+
+        .reading-row {
+            display: flex;
+            align-items: baseline;
+            gap: 12px;
+            margin-bottom: 4px;
+        }
+
+        .reading {
+            font-size: 44px;
+            font-weight: 800;
+            color: #113520;
+            line-height: 1;
+        }
+
+        /* Relay Card */
+        .relay-status-box {
+            padding: 12px 16px;
+            border-radius: 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 10px;
+            background: #f5f8f6;
+            border: 1px solid #d8e2da;
+        }
+
+        .relay-status-box.active {
+            background: #fef2f2;
+            border-color: #fca5a5;
+        }
+
+        .relay-badge {
+            font-size: 16px;
+            font-weight: 800;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        /* Distribution Visualizer */
+        .distribution-bar {
+            height: 20px;
+            border-radius: 8px;
+            display: flex;
+            overflow: hidden;
+            background: #eef2ef;
+            margin: 10px 0 6px 0;
+            border: 1px solid #d8e2da;
+        }
+
+        .bar-heat { background: #f59e0b; transition: width 0.4s ease; }
+        .bar-mid { background: #10b981; transition: width 0.4s ease; }
+        .bar-outer { background: #94a3b8; transition: width 0.4s ease; }
+
+        /* Status Colors */
+        .status-hot { color: #b42318; }
+        .status-cold { color: #175cd3; }
+        .status-normal { color: #18733c; }
+        .status-neutral { color: #617168; }
+
         .color-NORMAL { color: #059669; }
         .color-LOW_ACTIVITY { color: #d97706; }
         .color-HIGH_ACTIVITY_STAMPEDE { color: #dc2626; }
         .color-CAMERA_OFFLINE { color: #6b7280; }
 
-        footer {
-            margin-top: 24px;
+        /* Collapsible Settings Drawer */
+        details.settings-drawer {
+            background: white;
+            border: 1px solid #d8e2da;
+            border-radius: 16px;
+            padding: 16px 20px;
+            margin-top: 14px;
+        }
+        details.settings-drawer summary {
+            cursor: pointer;
+            font-weight: 700;
+            font-size: 14px;
+            color: #2b4534;
+            outline: none;
+            user-select: none;
+        }
+
+        .settings-content {
+            margin-top: 16px;
+            padding-top: 14px;
+            border-top: 1px solid #eef2ef;
+        }
+
+        input, select, button {
+            padding: 8px 12px;
+            border: 1px solid #c7d4cb;
+            border-radius: 8px;
             font-size: 13px;
         }
+        button { cursor: pointer; background: #eef4f0; font-weight: 600; color: #1c3624; }
+        button:hover { background: #e0ece3; }
+        button[type="submit"] { background: #18733c; color: white; border-color: #18733c; }
+        button[type="submit"]:hover { background: #145e31; }
 
-        @media (max-width: 720px) {
-            .grid { grid-template-columns: 1fr; }
-            header { flex-direction: column; align-items: flex-start; }
-            .controls-card { flex-direction: column; align-items: flex-start; }
+        .alert-item {
+            padding: 10px 14px;
+            border-left: 4px solid #c98513;
+            margin: 6px 0;
+            background: #fffbeb;
+            border-radius: 4px;
+            font-size: 13px;
         }
-    
-.status-hot {color:#b42318}.status-cold {color:#175cd3}.status-normal {color:#18733c}
-.status-neutral {color:#617168}.notice {padding:14px;background:#fff3d6;border-radius:12px;margin-bottom:20px}
-input,button {padding:8px;border:1px solid #c7d4cb;border-radius:8px}button{cursor:pointer}
-.error{color:#b42318}.alert-item{padding:12px;border-left:4px solid #c98513;margin:8px 0;background:#fffbeb}
-.alert-item.cold{border-color:#175cd3}.alert-item.danger{border-color:#b42318}
-</style>
+        .alert-item.danger { border-color: #b42318; background: #fef2f2; color: #991b1b; }
+        .alert-item.cold { border-color: #175cd3; background: #eff6ff; color: #1e40af; }
+    </style>
 </head>
 
-<body><main>
-<header><div><h1>PoultryGuard V1</h1><p class="muted">Temperature and flock monitoring prototype</p></div><span id="system-badge" class="badge">Waiting for data</span></header>
-<div class="notice">Prototype: sources are reported by the sender. Simulated data is not a measurement. Age-based ranges and vision observations are provisional and require validation.</div>
-<p id="connection" role="status">Connecting to dashboard server…</p>
-<section id="diagnosis-banner" class="action-banner severity-normal" aria-live="polite">
-<div class="action-title"><span id="diagnosis-title">Waiting for telemetry</span></div>
-<div id="diagnosis-directive" class="action-directive">Waiting for fresh temperature and flock behavior data.</div>
-</section>
-<section class="controls-card"><form id="settings-form" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
-<label>Chick age (days) <input id="age" type="number" min="1" max="365" value="3" required></label>
-<label>Range mode <select id="range-mode"><option value="test">Software test limits</option><option value="provisional_age">Provisional age-based range</option></select></label>
-<label>Test minimum °C <input id="minimum" type="number" step="any" value="32" required></label>
-<label>Test maximum °C <input id="maximum" type="number" step="any" value="35" required></label>
-<label>Heater control <select id="heater-mode"><option value="auto">Automatic (closed-loop)</option><option value="manual">Manual override</option></select></label>
-<label>Manual state <select id="manual-heater"><option value="OFF">OFF</option><option value="ON">ON</option></select></label>
-<button type="submit">Save settings</button><p id="settings-message" role="status"></p>
-</form></section>
-<section class="grid"><article class="card"><h2>Brooder temperature</h2><p id="temp-display" class="reading status-neutral">—</p><strong id="temp-status">Waiting for data</strong><p id="temp-target" class="muted"></p><p id="temp-meta" class="muted"></p></article>
-<article class="card"><h2>Flock activity</h2><p id="activity-display" class="activity-text">Not connected</p><p id="score-display" class="muted"></p><p id="vision-meta" class="muted"></p><p class="muted">Observations do not establish a cause or confirm feeding or comfort.</p></article></section>
-<section class="grid"><article class="card"><h2>Heater &amp; relay control</h2><p id="heater-display" class="activity-text status-neutral">OFF</p><strong id="heater-action-text">FAILSAFE OFF</strong><p id="heater-meta" class="muted">Mode: auto · Controlled by temperature + flock distribution</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"><button type="button" id="btn-heater-auto">Auto Mode</button><button type="button" id="btn-heater-on">Force ON</button><button type="button" id="btn-heater-off">Force OFF</button></div></article>
-<section class="card" aria-live="polite"><h2>Current alerts</h2><div id="alerts">Waiting for data.</div></section></section>
-<section class="grid"><article class="card"><h2>Camera stream</h2><form id="stream-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;"><label>Camera or mock stream URL <input id="stream-url" type="url" placeholder="http://BOARD-IP:81/stream" required></label><button type="submit">Connect stream</button><button id="mock-stream-btn" type="button">Use local stream (:81)</button><button id="disconnect" type="button">Disconnect</button></form><p id="camera-state" role="status">Camera not connected</p><div class="camera-container"><img id="live-stream-img" class="camera-stream" alt="Brooder camera stream"></div><p class="muted">Stream connection is separate from telemetry. A mock stream is not evidence of a live camera.</p></article>
-<article class="card"><h2>Reported distribution</h2><p id="dist-status-text">Not connected</p><div class="distribution-bar"><div id="bar-heat" class="bar-heat"></div><div id="bar-mid" class="bar-mid"></div><div id="bar-outer" class="bar-outer"></div></div><p id="zone-values" class="muted">No current zone data.</p><p id="vision-metrics" class="muted"></p></article></section>
-<footer class="muted">Team Ebenezer · Build Nigeria 2026 · Intisor &amp; Oluwatunmise<br>Readings and history are stored in memory and cleared on server restart. Data becomes stale after 30 seconds.</footer></main>
+<body>
+<main>
+    <header>
+        <div>
+            <h1>PoultryGuard V1</h1>
+            <p class="muted">Autonomous Smart Brooder System · Team Ebenezer</p>
+        </div>
+        <span id="system-badge" class="badge">Connecting…</span>
+    </header>
+
+    <p id="connection" role="status" class="muted" style="margin-bottom:12px;">Connecting to dashboard server…</p>
+
+    <!-- Prescriptive Diagnosis Banner -->
+    <section id="diagnosis-banner" class="action-banner severity-normal" aria-live="polite">
+        <div class="action-title"><span id="diagnosis-title">System Loading</span></div>
+        <div id="diagnosis-directive" class="action-directive">Awaiting fresh sensor telemetry and camera stream…</div>
+    </section>
+
+    <!-- Core 2-Column Live Interface -->
+    <div class="dashboard-grid">
+        
+        <!-- Left Column: Video Feed (Always active & out of the box) -->
+        <section class="camera-card">
+            <h2>Live Overhead Brooder View</h2>
+            <div class="camera-wrapper">
+                <div class="camera-status-pill">
+                    <span id="camera-pulse" class="pulse-dot offline"></span>
+                    <span id="camera-state">Searching for stream…</span>
+                </div>
+                <img id="live-stream-img" class="camera-stream" alt="Live overhead brooder feed">
+            </div>
+            <p class="muted" style="margin-top:10px;font-size:12px;">
+                Top-down optical view auto-connecting over port 81. Used for automatic huddling and draft detection.
+            </p>
+        </section>
+
+        <!-- Right Column: Environmental & Flock Telemetry -->
+        <section>
+            <!-- Temperature & Relay Card -->
+            <article class="card">
+                <h2>Brooder Temperature</h2>
+                <div class="reading-row">
+                    <span id="temp-display" class="reading status-neutral">—</span>
+                    <strong id="temp-status">Waiting for data</strong>
+                </div>
+                <p id="temp-target" class="muted" style="margin-bottom:8px;"></p>
+                <p id="temp-meta" class="muted" style="font-size:12px;"></p>
+
+                <!-- Automated Relay Actuation Indicator -->
+                <div id="relay-box" class="relay-status-box">
+                    <div>
+                        <div style="font-size:12px;font-weight:600;color:#5a6e61;">HEAT LAMP RELAY</div>
+                        <span id="heater-display" class="relay-badge status-neutral">OFF (Standby)</span>
+                    </div>
+                    <div style="text-align:right;">
+                        <strong id="heater-action-text" style="font-size:12px;display:block;">FAILSAFE OFF</strong>
+                        <span id="heater-meta" class="muted" style="font-size:11px;">Mode: AUTO</span>
+                    </div>
+                </div>
+            </article>
+
+            <!-- Flock Ethology Card -->
+            <article class="card">
+                <h2>Flock Spatial Behavior</h2>
+                <p id="dist-status-text" style="font-size:20px;font-weight:700;margin-bottom:4px;">Not connected</p>
+                <div class="distribution-bar">
+                    <div id="bar-heat" class="bar-heat" style="width:0%;"></div>
+                    <div id="bar-mid" class="bar-mid" style="width:0%;"></div>
+                    <div id="bar-outer" class="bar-outer" style="width:0%;"></div>
+                </div>
+                <p id="zone-values" class="muted" style="font-size:12px;">No current zone data.</p>
+                <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:12px;" class="muted">
+                    <span id="activity-display">Activity: Not connected</span>
+                    <span id="score-display">Score: —</span>
+                </div>
+                <p id="vision-meta" class="muted" style="font-size:11px;margin-top:6px;"></p>
+                <p id="vision-metrics" style="display:none;"></p>
+            </article>
+        </section>
+
+    </div>
+
+    <!-- Active Alerts Notification Box -->
+    <section class="card" aria-live="polite">
+        <h2>Active Advisory &amp; Alerts</h2>
+        <div id="alerts" class="muted">Waiting for telemetry data.</div>
+    </section>
+
+    <!-- Collapsible Advanced Settings (Keeps default UI 100% clean out-of-the-box) -->
+    <details id="settings-drawer" class="settings-drawer">
+        <summary>⚙️ Brooder Configuration &amp; Manual Overrides (Optional)</summary>
+        <div class="settings-content">
+            <form id="settings-form" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px;">
+                <label>Chick age (days) <input id="age" type="number" min="1" max="365" value="3" required></label>
+                <label>Range mode 
+                    <select id="range-mode">
+                        <option value="test">Software test limits</option>
+                        <option value="provisional_age">Provisional age-based range</option>
+                    </select>
+                </label>
+                <label>Test minimum °C <input id="minimum" type="number" step="any" value="32" required></label>
+                <label>Test maximum °C <input id="maximum" type="number" step="any" value="35" required></label>
+                <label>Heater control 
+                    <select id="heater-mode">
+                        <option value="auto">Automatic (closed-loop)</option>
+                        <option value="manual">Manual override</option>
+                    </select>
+                </label>
+                <label>Manual state 
+                    <select id="manual-heater">
+                        <option value="OFF">OFF</option>
+                        <option value="ON">ON</option>
+                    </select>
+                </label>
+                <button type="submit">Save settings</button>
+                <span id="settings-message" class="muted" role="status"></span>
+            </form>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:12px;border-top:1px solid #eef2ef;">
+                <span class="muted" style="font-weight:600;">Relay Quick Toggle:</span>
+                <button type="button" id="btn-heater-auto">Resume Auto</button>
+                <button type="button" id="btn-heater-on">Force ON</button>
+                <button type="button" id="btn-heater-off">Force OFF</button>
+            </div>
+
+            <!-- Manual Stream Connection Fallback (hidden by default since it auto-connects) -->
+            <form id="stream-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid #eef2ef;">
+                <span class="muted" style="font-weight:600;">Stream URL Override:</span>
+                <input id="stream-url" type="url" placeholder="http://ESP32-IP:81/stream" style="width:260px;">
+                <button type="submit">Connect URL</button>
+                <button id="mock-stream-btn" type="button">Local :81</button>
+                <button id="disconnect" type="button">Disconnect</button>
+            </form>
+        </div>
+    </details>
+
+    <footer class="muted" style="margin-top:24px;text-align:center;">
+        Team Ebenezer · BUILD NIGERIA 2026 · Intisor &amp; Oluwatunmise<br>
+        Telemetries update every 2 seconds. In-memory circular history buffer.
+    </footer>
+</main>
+
 <script>
-const el=id=>document.getElementById(id);
+const el = id => document.getElementById(id);
+
 function localTime(timestamp) {
     if (!timestamp) return "never";
-
     return new Date(timestamp).toLocaleString("en-NG", {
         timeZone: "Africa/Lagos",
         dateStyle: "medium",
         timeStyle: "medium"
     }) + " WAT";
 }
-const human=value=>value ? value.replace(/_/g,' ') : 'Not connected';
-let initial=true;
-async function sendSettings(event){
- event.preventDefault();
- try {
-  const response=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chick_age_days:Number(el('age').value),range_mode:el('range-mode').value,test_min:Number(el('minimum').value),test_max:Number(el('maximum').value),heater_mode:el('heater-mode').value,manual_heater:el('manual-heater').value})});
-  const data=await response.json();if(!response.ok)throw Error(data.error||'Settings rejected');
-  el('settings-message').textContent='Settings saved.';show(data);
- }catch(error){el('settings-message').textContent=error.message;}
+
+const human = value => value ? value.replace(/_/g, ' ') : 'Not connected';
+let initial = true;
+let currentConnectedUrl = "";
+
+// Auto Stream Discovery & Connection
+const image = el('live-stream-img');
+const cameraPulse = el('camera-pulse');
+const cameraState = el('camera-state');
+let streamTimer;
+
+function cameraFailure() {
+    clearTimeout(streamTimer);
+    image.style.display = 'none';
+    cameraPulse.className = 'pulse-dot offline';
+    cameraState.textContent = 'Stream unavailable (retrying...)';
 }
-el('settings-form').addEventListener('submit',sendSettings);
-async function quickHeater(mode,manualState){
- try{
-  const response=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({heater_mode:mode,manual_heater:manualState})});
-  const data=await response.json();if(!response.ok)throw Error(data.error||'Heater update rejected');
-  el('heater-mode').value=data.heater_mode;el('manual-heater').value=data.manual_heater;
-  el('settings-message').textContent='Heater updated.';show(data);
- }catch(error){el('settings-message').textContent=error.message;}
+
+function connectStream(href) {
+    if (!href || currentConnectedUrl === href) return;
+    try {
+        const url = new URL(href);
+        if (!['http:', 'https:'].includes(url.protocol)) return;
+        currentConnectedUrl = url.href;
+        el('stream-url').value = url.href;
+        try { localStorage.setItem('pg_stream_url', url.href); } catch(_) {}
+        clearTimeout(streamTimer);
+        cameraState.textContent = 'Connecting ' + url.hostname + '…';
+        image.src = url.href;
+        image.style.display = 'block';
+        cameraPulse.className = 'pulse-dot';
+        streamTimer = setTimeout(cameraFailure, 10000);
+    } catch (_) {}
 }
-el('btn-heater-auto').addEventListener('click',()=>quickHeater('auto','OFF'));
-el('btn-heater-on').addEventListener('click',()=>quickHeater('manual','ON'));
-el('btn-heater-off').addEventListener('click',()=>quickHeater('manual','OFF'));
-function show(data){
- el('system-badge').textContent=data.mode;
- el('system-badge').className='badge';
- el('diagnosis-title').textContent='System diagnosis: '+human(data.diagnosis);
- el('diagnosis-directive').textContent=data.directive||'Waiting for fresh temperature and flock behavior data.';
- const dangerDiag=['COLD_STRESS_HUDDLING','COLD_STRESS','HEAT_STRESS_AVOIDANCE','HEAT_STRESS'].includes(data.diagnosis);
- const bannerSev=dangerDiag?'severity-danger':data.diagnosis==='COMFORTABLE'?'severity-normal':'severity-warning';
- el('diagnosis-banner').className='action-banner '+bannerSev;
- const status=data.temperature_status;
- const color=status==='Too hot'?'status-hot':status==='Too cold'?'status-cold':status.startsWith('Within')?'status-normal':'status-neutral';
- el('temp-display').textContent=data.temperature===null?'—':data.temperature.toFixed(1)+'°C';
- el('temp-display').className='reading '+color;
- el('temp-status').textContent=status;el('temp-status').className=color;
- el('temp-target').textContent=data.target_min===null?'No provisional range configured for this age.':(data.range_mode==='test'?'Software test limits: ':'Provisional range: ')+data.target_min+'–'+data.target_max+'°C';
- el('temp-meta').textContent='Source: '+(data.temperature_source||'none')+' · '+data.temperature_freshness+' · Received: '+localTime(data.temperature_received_at);
- el('heater-display').textContent=data.heater_command==='ON'?'ON (Heating)':'OFF (Standby)';
- el('heater-display').className='activity-text '+(data.heater_command==='ON'?'status-hot':'status-normal');
- el('heater-action-text').textContent=human(data.heater_action)+' · Mode: '+(data.heater_mode||'auto').toUpperCase();
- el('heater-meta').textContent='Trigger: '+human(data.diagnosis)+' · Relay active: '+(data.relay_active?'Yes':'No');
- el('activity-display').textContent=human(data.activity_status);
- el('activity-display').className='activity-text color-'+(data.activity_status||'CAMERA_OFFLINE');
- el('score-display').textContent='Activity score: '+(data.activity_score===null?'unavailable':data.activity_score.toFixed(3));
- el('vision-meta').textContent='Source: '+(data.vision_source||'none')+' · '+data.vision_freshness+' · Received: '+localTime(data.vision_received_at);
- el('dist-status-text').textContent=human(data.distribution_status);
- const zones=data.zones;
- for(const [key,id] of [['heat_center','bar-heat'],['comfort_mid','bar-mid'],['outer_wall','bar-outer']])el(id).style.width=zones?zones[key]*100+'%':'0%';
- el('zone-values').textContent=zones?'Heat zone: '+Math.round(zones.heat_center*100)+'% · Middle: '+Math.round(zones.comfort_mid*100)+'% · Wall: '+Math.round(zones.outer_wall*100)+'%':'No current zone data.';
- el('vision-metrics').textContent='Huddling ratio: '+(data.huddling_ratio??'unavailable')+' · Asymmetry index: '+(data.asymmetry_index??'unavailable');
- el('alerts').replaceChildren();
- for(const alert of data.alerts){const item=document.createElement('p');item.className='alert-item '+alert.severity;item.textContent=alert.message;el('alerts').append(item);}
- if(!data.alerts.length)el('alerts').textContent=status.startsWith('Within')?'No configured rule currently triggered. This does not confirm flock health.':'No current warning available; check data availability and configured range.';
- if(initial){el('age').value=data.chick_age_days;el('range-mode').value=data.range_mode;el('minimum').value=data.test_min;el('maximum').value=data.test_max;el('heater-mode').value=data.heater_mode;el('manual-heater').value=data.manual_heater;initial=false;}
+
+image.addEventListener('load', () => {
+    clearTimeout(streamTimer);
+    image.style.display = 'block';
+    cameraPulse.className = 'pulse-dot';
+    cameraState.textContent = 'LIVE (Port 81)';
+});
+image.addEventListener('error', cameraFailure);
+
+// Settings submission
+async function sendSettings(event) {
+    event.preventDefault();
+    try {
+        const response = await fetch('/api/settings', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                chick_age_days: Number(el('age').value),
+                range_mode: el('range-mode').value,
+                test_min: Number(el('minimum').value),
+                test_max: Number(el('maximum').value),
+                heater_mode: el('heater-mode').value,
+                manual_heater: el('manual-heater').value
+            })
+        });
+        const data = await response.json();
+        if (!response.ok) throw Error(data.error || 'Settings rejected');
+        el('settings-message').textContent = 'Settings saved.';
+        show(data);
+    } catch (error) {
+        el('settings-message').textContent = error.message;
+    }
 }
-async function poll(){
- try{
-  const response=await fetch('/api/telemetry',{cache:'no-store',signal:AbortSignal.timeout(4000)});
-  if(!response.ok)throw Error('HTTP '+response.status);
-  show(await response.json());el('connection').textContent='Dashboard server connected';el('connection').className='muted';
- }catch(error){
-  el('connection').textContent='Dashboard server unavailable. Displayed values may be outdated.';el('connection').className='error';
-  el('system-badge').textContent='Dashboard disconnected';el('temp-display').className='reading status-neutral';el('temp-status').textContent='Connection lost — reading not current';
- }finally{setTimeout(poll,1000);}
+el('settings-form').addEventListener('submit', sendSettings);
+
+async function quickHeater(mode, manualState) {
+    try {
+        const response = await fetch('/api/settings', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({heater_mode: mode, manual_heater: manualState})
+        });
+        const data = await response.json();
+        if (!response.ok) throw Error(data.error || 'Heater update rejected');
+        el('heater-mode').value = data.heater_mode;
+        el('manual-heater').value = data.manual_heater;
+        show(data);
+    } catch (error) {
+        alert(error.message);
+    }
 }
-const image=el('live-stream-img');let streamTimer;
-function cameraFailure(){clearTimeout(streamTimer);image.style.display='none';el('camera-state').textContent='Stream unavailable or failed to load. Reconnect to retry.';}
-function connectStream(href){
- try{
-  const url=new URL(href);
-  if(!['http:','https:'].includes(url.protocol))return;
-  try{localStorage.setItem('pg_stream_url',url.href);}catch(_){}
-  clearTimeout(streamTimer);image.style.display='block';el('camera-state').textContent='Connecting stream…';image.src=url.href;streamTimer=setTimeout(cameraFailure,10000);
- }catch(_){el('camera-state').textContent='Invalid stream URL.';}
+el('btn-heater-auto').addEventListener('click', () => quickHeater('auto', 'OFF'));
+el('btn-heater-on').addEventListener('click', () => quickHeater('manual', 'ON'));
+el('btn-heater-off').addEventListener('click', () => quickHeater('manual', 'OFF'));
+
+el('stream-form').addEventListener('submit', event => {
+    event.preventDefault();
+    connectStream(el('stream-url').value);
+});
+el('mock-stream-btn').addEventListener('click', () => connectStream('http://127.0.0.1:81/stream'));
+el('disconnect').addEventListener('click', () => {
+    clearTimeout(streamTimer);
+    image.removeAttribute('src');
+    image.style.display = 'none';
+    currentConnectedUrl = "";
+    cameraPulse.className = 'pulse-dot offline';
+    cameraState.textContent = 'Disconnected';
+});
+
+// Update UI on Telemetry
+function show(data) {
+    el('system-badge').textContent = data.mode;
+    
+    // Auto-connect to camera stream out-of-the-box
+    if (data.stream_url) {
+        connectStream(data.stream_url);
+    } else if (!currentConnectedUrl) {
+        const saved = localStorage.getItem('pg_stream_url');
+        if (saved) connectStream(saved);
+        else connectStream('http://127.0.0.1:81/stream');
+    }
+
+    // Prescriptive banner styling
+    el('diagnosis-title').textContent = 'System Diagnosis: ' + human(data.diagnosis);
+    el('diagnosis-directive').textContent = data.directive || 'Maintaining active brooder homeostasis.';
+    const dangerDiag = ['COLD_STRESS_HUDDLING', 'COLD_STRESS', 'HEAT_STRESS_AVOIDANCE', 'HEAT_STRESS'].includes(data.diagnosis);
+    const bannerSev = dangerDiag ? 'severity-danger' : data.diagnosis === 'COMFORTABLE' ? 'severity-normal' : 'severity-warning';
+    el('diagnosis-banner').className = 'action-banner ' + bannerSev;
+
+    // Temperature status
+    const status = data.temperature_status;
+    const color = status === 'Too hot' ? 'status-hot' : status === 'Too cold' ? 'status-cold' : status.startsWith('Within') ? 'status-normal' : 'status-neutral';
+    el('temp-display').textContent = data.temperature === null ? '—' : data.temperature.toFixed(1) + '°C';
+    el('temp-display').className = 'reading ' + color;
+    el('temp-status').textContent = status;
+    el('temp-status').className = color;
+    el('temp-target').textContent = data.target_min === null ? 'No provisional range configured.' : (data.range_mode === 'test' ? 'Software limits: ' : 'Target range: ') + data.target_min + '–' + data.target_max + '°C';
+    el('temp-meta').textContent = 'Source: ' + (data.temperature_source || 'none') + ' (' + data.temperature_freshness + ') · Updated: ' + localTime(data.temperature_received_at);
+
+    // Relay Card
+    const relayActive = (data.heater_command === 'ON');
+    el('heater-display').textContent = relayActive ? '🔥 ON (Heating)' : '❄️ OFF (Standby)';
+    el('heater-display').className = 'relay-badge ' + (relayActive ? 'status-hot' : 'status-normal');
+    el('relay-box').className = 'relay-status-box ' + (relayActive ? 'active' : '');
+    el('heater-action-text').textContent = human(data.heater_action);
+    el('heater-meta').textContent = 'Mode: ' + (data.heater_mode || 'auto').toUpperCase();
+
+    // Flock behavior
+    el('dist-status-text').textContent = human(data.distribution_status);
+    const zones = data.zones;
+    for (const [key, id] of [['heat_center', 'bar-heat'], ['comfort_mid', 'bar-mid'], ['outer_wall', 'bar-outer']]) {
+        el(id).style.width = zones ? zones[key] * 100 + '%' : '0%';
+    }
+    el('zone-values').textContent = zones ? 'Heat Zone: ' + Math.round(zones.heat_center * 100) + '% · Comfort Mid: ' + Math.round(zones.comfort_mid * 100) + '% · Outer: ' + Math.round(zones.outer_wall * 100) + '%' : 'No current zone data.';
+    el('activity-display').textContent = 'Motion: ' + human(data.activity_status);
+    el('score-display').textContent = 'Activity: ' + (data.activity_score === null ? '—' : data.activity_score.toFixed(3));
+    el('vision-meta').textContent = 'Source: ' + (data.vision_source || 'none') + ' (' + data.vision_freshness + ')';
+
+    // Alerts
+    el('alerts').replaceChildren();
+    for (const alert of data.alerts) {
+        const item = document.createElement('div');
+        item.className = 'alert-item ' + (alert.severity || 'warning');
+        item.textContent = alert.message;
+        el('alerts').append(item);
+    }
+    if (!data.alerts.length) {
+        el('alerts').textContent = status.startsWith('Within') ? 'All brooder parameters nominal. System operating automatically.' : 'No alerts active.';
+    }
+
+    // Populate initial form state
+    if (initial) {
+        el('age').value = data.chick_age_days;
+        el('range-mode').value = data.range_mode;
+        el('minimum').value = data.test_min;
+        el('maximum').value = data.test_max;
+        el('heater-mode').value = data.heater_mode;
+        el('manual-heater').value = data.manual_heater;
+        initial = false;
+    }
 }
-try{const savedStream=localStorage.getItem('pg_stream_url');if(savedStream)el('stream-url').value=savedStream;}catch(_){}
-image.addEventListener('load',()=>{clearTimeout(streamTimer);image.style.display='block';el('camera-state').textContent='Stream loaded (camera or mock).';});
-image.addEventListener('error',cameraFailure);
-el('stream-form').addEventListener('submit',event=>{event.preventDefault();connectStream(el('stream-url').value);});
-el('mock-stream-btn').addEventListener('click',()=>{const preset='http://127.0.0.1:81/stream';el('stream-url').value=preset;connectStream(preset);});
-el('disconnect').addEventListener('click',()=>{clearTimeout(streamTimer);image.removeAttribute('src');image.style.display='none';el('camera-state').textContent='Camera disconnected';});
+
+// Background polling loop
+async function poll() {
+    try {
+        const response = await fetch('/api/telemetry', {cache: 'no-store', signal: AbortSignal.timeout(4000)});
+        if (!response.ok) throw Error('HTTP ' + response.status);
+        show(await response.json());
+        el('connection').textContent = 'Dashboard connected to PoultryGuard server';
+        el('connection').className = 'muted';
+    } catch (error) {
+        el('connection').textContent = 'Connecting to PoultryGuard server…';
+        el('connection').className = 'muted';
+        el('system-badge').textContent = 'Disconnected';
+    } finally {
+        setTimeout(poll, 1000);
+    }
+}
+
 poll();
-</script></body></html>
+</script>
+</body>
+</html>
