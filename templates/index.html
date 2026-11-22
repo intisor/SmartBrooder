@@ -283,7 +283,12 @@
         <span id="system-badge" class="badge">Connecting…</span>
     </header>
 
-    <p id="connection" role="status" class="muted" style="margin-bottom:12px;">Connecting to dashboard server…</p>
+    <p id="connection" role="status" class="muted" style="margin-bottom:10px;">Connecting to dashboard server…</p>
+
+    <div id="hardware-bar" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+        <span id="hw-temp-badge" class="badge">Temp Sensor (DS18B20): Waiting…</span>
+        <span id="hw-cam-badge" class="badge">ESP32 Camera: Waiting…</span>
+    </div>
 
     <!-- Prescriptive Diagnosis Banner -->
     <section id="diagnosis-banner" class="action-banner severity-normal" aria-live="polite">
@@ -533,9 +538,30 @@ el('disconnect').addEventListener('click', () => {
     cameraState.textContent = 'Disconnected';
 });
 
+function setHardwareBadge(badgeEl, label, connected) {
+    if (connected === true) {
+        badgeEl.textContent = label + ': Connected';
+        badgeEl.style.background = '#d1fae5';
+        badgeEl.style.color = '#065f46';
+        badgeEl.style.borderColor = '#a7f3d0';
+    } else if (connected === false) {
+        badgeEl.textContent = label + ': Disconnected';
+        badgeEl.style.background = '#fee2e2';
+        badgeEl.style.color = '#991b1b';
+        badgeEl.style.borderColor = '#fecaca';
+    } else {
+        badgeEl.textContent = label + ': Waiting…';
+        badgeEl.style.background = '#e2ede5';
+        badgeEl.style.color = '#1f3b28';
+        badgeEl.style.borderColor = '#c9d8cc';
+    }
+}
+
 // Update UI on Telemetry
 function show(data) {
     el('system-badge').textContent = data.mode;
+    setHardwareBadge(el('hw-temp-badge'), 'Temp Sensor (DS18B20)', data.temp_sensor_connected);
+    setHardwareBadge(el('hw-cam-badge'), 'ESP32 Camera', data.camera_connected);
     
     // Always default to unified integrated /api/stream out of the box
     if (!currentConnectedUrl && !manualDisconnect) {

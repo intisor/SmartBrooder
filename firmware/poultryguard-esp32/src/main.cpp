@@ -13,9 +13,11 @@
 const char *ssid = "inti";
 const char *password = "intisor5";
 const char *dashboard_url = "http://10.52.132.53:5000/api/temperature";
+const char *device_status_url = "http://10.52.132.53:5000/api/device-status";
 const uint16_t udp_port = 5005;
 
 WiFiUDP udp;
+bool cameraReady = false;
 bool cameraServerStarted = false;
 
 // ===========================================================================
@@ -195,30 +197,29 @@ void setup() {
     pinMode(14, INPUT_PULLUP);
 #endif
 
-    // Camera initialization
+    // Camera initialization (do not halt on failure so DS18B20 & status reporting still run)
     esp_err_t err = esp_camera_init(&config);
     if (err != ESP_OK) {
-        Serial.printf("Camera init failed with error 0x%x\n", err);
-        return;
-    }
-
-    sensor_t *s = esp_camera_sensor_get();
-    if (s->id.PID == OV3660_PID) {
-        s->set_vflip(s, 1);
-        s->set_brightness(s, 1);
-        s->set_saturation(s, -2);
-    }
-    if (config.pixel_format == PIXFORMAT_JPEG) {
-        s->set_framesize(s, FRAMESIZE_VGA);
-    }
-
+        Serial.printf("[WARN] Camera init failed (0x%x). Continuing without camera...\n", err);
+        cameraReady = false;
+    } else {
+        cameraReady = true;
+        sensor_t *s = esp_camera_sensor_get();
+        if (s->id.PID == OV3660_PID) {
+            s->set_vflip(s, 1);
+            s->set_brightness(s, 1);
+            s->set_saturation(s, -2);
+        }
+        if (config.pixel_format == PIXFORMAT_JPEG) {
+            s->set_framesize(s, FRAMESIZE_VGA);
+        }
 #if defined(CAMERA_MODEL_ESP32S3_EYE)
-    s->set_vflip(s, 1);
+        s->set_vflip(s, 1);
 #endif
-
 #if defined(LED_GPIO_NUM)
-    setupLedFlash();
+        setupLedFlash();
 #endif
+    }
 
     WiFi.begin(ssid, password);
     WiFi.setSleep(false);
@@ -233,22 +234,24 @@ void setup() {
 
     if (WiFi.status() == WL_CONNECTED) {
         Serial.println("\nWiFi connected!");
-        startCameraServer();
-        cameraServerStarted = true;
-        Serial.print("Camera Stream Ready: http://");
-        Serial.print(WiFi.localIP());
-        Serial.println(":81/stream");
+        if (cameraReady && !cameraServerStarted) {
+            startCameraServer();
+            cameraServerStarted = true;
+            Serial.print("Camera Stream Ready: http://");
+            Serial.print(WiFi.localIP());
+            Serial.println(":81/stream");
+        }
     } else {
         Serial.println("\n[WARN] WiFi 'inti' not found on 2.4GHz! Switch phone hotspot from 5GHz to 2.4GHz band.");
     }
-    Serial.println("Starting real-time DS18B20 temperature loop on GPIO 2...\n");
+    Serial.println("Starting hardware connection check & DS18B20 loop on GPIO 2...\n");
 }
 
 // ---------------------------------------------------------------------------
-// Telemetry Loop: Concurrently reads DS18B20 and POSTs/Broadcasts to Flask
+// Telemetry Loop: Checks DS18B20 + Camera connectivity and pushes to Flask
 // ---------------------------------------------------------------------------
 void loop() {
-    if (WiFi.status() == WL_CONNECTED && !cameraServerStarted) {
+    if (WiFi.status() == WL_CONNECTED && cameraReady && !cameraServerStarted) {
         Serial.println("\nWiFi connected!");
         startCameraServer();
         cameraServerStarted = true;
@@ -258,36 +261,42 @@ void loop() {
     }
 
     float tempC = 0.0f;
-    bool tempOk = readTemp(tempC);
-    if (tempOk) {
-        Serial.printf(">> [GPIO %d] REAL TEMP: %.2f °C", dsPin, tempC);
-    } else {
-        Serial.print("[WARN] DS18B20 read failed (scanned GPIO 2,14,1,21,47,48)");
+    bool tempConnected = readTemp(tempC);
+    bool camConnected = cameraReady && cameraServerStarted;
+
+    Serial.printf("[HW] Temp Sensor: %s | Camera: %s",
+                  tempConnected ? "CONNECTED" : "DISCONNECTED",
+                  camConnected ? "CONNECTED" : "DISCONNECTED");
+    if (tempConnected) {
+        Serial.printf(" | Temp=%.2f C (GPIO %d)", tempC, dsPin);
     }
 
-    if (WiFi.status() == WL_CONNECTED) {
-        String streamUrl = "http://" + WiFi.localIP().toString() + ":81/stream";
-        String payload = tempOk
-            ? "{\"temperature_c\":" + String(tempC, 2) + ",\"source\":\"sensor\",\"stream_url\":\"" + streamUrl + "\"}"
-            : "{\"stream_url\":\"" + streamUrl + "\"}";
+    String payload = String("{\"temp_sensor_connected\":") + (tempConnected ? "true" : "false")
+                   + ",\"camera_connected\":" + (camConnected ? "true" : "false")
+                   + ",\"source\":\"sensor\"";
+    if (tempConnected) {
+        payload += ",\"temperature_c\":" + String(tempC, 2);
+    }
+    if (camConnected && WiFi.status() == WL_CONNECTED) {
+        payload += ",\"stream_url\":\"http://" + WiFi.localIP().toString() + ":81/stream\"";
+    }
+    payload += "}";
 
-        // Zero-config UDP broadcast (discovers Flask & ESP32 stream even without temp)
+    if (WiFi.status() == WL_CONNECTED) {
         udp.beginPacket(WiFi.broadcastIP(), udp_port);
         udp.print(payload);
         udp.endPacket();
         Serial.printf(" | UDP -> %s:%u", WiFi.broadcastIP().toString().c_str(), udp_port);
 
-        if (tempOk) {
-            WiFiClient client;
-            HTTPClient http;
-            if (http.begin(client, dashboard_url)) {
-                http.setConnectTimeout(1500);
-                http.setTimeout(1500);
-                http.addHeader("Content-Type", "application/json");
-                int code = http.POST(payload);
-                Serial.printf(" | HTTP %d", code);
-                http.end();
-            }
+        WiFiClient client;
+        HTTPClient http;
+        if (http.begin(client, device_status_url)) {
+            http.setConnectTimeout(1500);
+            http.setTimeout(1500);
+            http.addHeader("Content-Type", "application/json");
+            int code = http.POST(payload);
+            Serial.printf(" | HTTP %d", code);
+            http.end();
         }
     } else {
         Serial.print(" | WiFi disconnected (2.4GHz needed)");

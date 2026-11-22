@@ -20,6 +20,7 @@ ACTIVITY = {'NORMAL', 'LOW_ACTIVITY', 'HIGH_ACTIVITY_STAMPEDE', 'CAMERA_OFFLINE'
 DISTRIBUTION = {'EVEN_DISTRIBUTION', 'ASYMMETRIC_DRAFT_CLUSTER', 'HEAT_ZONE_HUDDLING', 'PERIMETER_AVOIDANCE'}
 VISION_FIELDS = {'activity_score', 'activity_status', 'distribution_status', 'huddling_ratio', 'asymmetry_index', 'zones'}
 state = {'temperature': None,
+         'temp_sensor_connected': None, 'camera_connected': None, 'hardware_received_at': None,
          'activity_score': None, 'activity_status': None,
          'distribution_status': None, 'huddling_ratio': None, 'asymmetry_index': None,
          'zones': None, 'chick_age_days': 3, 'range_mode': 'test',
@@ -181,11 +182,29 @@ def snapshot():
     diagnosis, heater_command, heater_action, directive = evaluate_brooder(
         temp_freshness, low, high, field_freshness, camera_offline
     )
+    hw_freshness = freshness('hardware')
+    if hw_freshness != 'fresh':
+        result['temp_sensor_connected'] = None
+        result['camera_connected'] = None
+    else:
+        if state['temp_sensor_connected'] is False:
+            alerts.append({
+                'code': 'TEMP_SENSOR_DISCONNECTED',
+                'message': 'ESP32 reports DS18B20 temperature sensor disconnected. Check GPIO 2 wiring and 4.7k pull-up resistor.',
+                'severity': 'warning',
+            })
+        if state['camera_connected'] is False:
+            alerts.append({
+                'code': 'CAMERA_DISCONNECTED',
+                'message': 'ESP32 reports camera module disconnected or failed to initialize. Check camera ribbon cable.',
+                'severity': 'warning',
+            })
     sources = [state[key] for key in ('temperature_source', 'vision_source') if state[key]]
     mode = 'Waiting for data' if not sources else 'Simulation' if set(sources) == {'simulated'} else 'Mixed sources' if 'simulated' in sources else 'Reported hardware/CV data'
     result.update(target_min=low, target_max=high, temperature_status=status,
                   temperature_freshness=temp_freshness, field_freshness=field_freshness,
-                  vision_freshness=freshness('vision'), alerts=alerts, mode=mode,
+                  vision_freshness=freshness('vision'), hardware_freshness=hw_freshness,
+                  alerts=alerts, mode=mode,
                   stale_after_seconds=STALE_SECONDS, diagnosis=diagnosis, directive=directive,
                   heater_command=heater_command, relay_active=(heater_command == 'ON'),
                   heater_action=heater_action, stream_url=state.get('stream_url'))
@@ -302,6 +321,77 @@ def get_heater():
                        diagnosis=result['diagnosis'], directive=result['directive'])
 
 
+def apply_device_status(data):
+    """Validate and apply ESP32 hardware connection flags alongside optional temperature/stream URL."""
+    allowed = {'temp_sensor_connected', 'camera_connected', 'stream_url', 'temperature', 'temperature_c', 'source'}
+    if set(data) - allowed:
+        raise ValueError('Unknown fields: ' + ', '.join(sorted(set(data) - allowed)))
+    if 'temperature' in data and 'temperature_c' in data:
+        raise ValueError('Send temperature or temperature_c, not both.')
+    has_flag = False
+    updates = {}
+    for flag in ('temp_sensor_connected', 'camera_connected'):
+        if flag in data:
+            if not isinstance(data[flag], bool):
+                raise ValueError(f'{flag} must be a boolean.')
+            updates[flag] = data[flag]
+            has_flag = True
+    if not has_flag:
+        raise ValueError('Provide temp_sensor_connected or camera_connected.')
+
+    stream_url = None
+    has_stream_url = 'stream_url' in data and data['stream_url'] is not None
+    if has_stream_url:
+        if not isinstance(data['stream_url'], str) or not data['stream_url'].startswith(('http://', 'https://')):
+            raise ValueError('stream_url must be a valid http or https URL.')
+        stream_url = data['stream_url']
+
+    temp_val = None
+    if 'temperature' in data or 'temperature_c' in data:
+        key = 'temperature' if 'temperature' in data else 'temperature_c'
+        temp_val = number(data[key], key, -55, 125)
+
+    source = data.get('source', 'sensor')
+    if source == 'ds18b20':
+        source = 'sensor'
+    if not isinstance(source, str) or source not in {'sensor', 'simulated'}:
+        raise ValueError('source must be sensor or simulated.')
+
+    with LOCK:
+        now, tick = utc_now(), monotonic()
+        state.update(updates)
+        state['hardware_received_at'] = now
+        clocks['hardware'] = tick
+        if updates.get('camera_connected') is False:
+            state['stream_url'] = None
+        elif stream_url is not None:
+            state['stream_url'] = stream_url
+        elif updates.get('camera_connected') is True and request.remote_addr and request.remote_addr not in ('127.0.0.1', 'localhost', '::1'):
+            state['stream_url'] = f'http://{request.remote_addr}:81/stream'
+
+        if temp_val is not None and updates.get('temp_sensor_connected') is not False:
+            state['temperature'] = temp_val
+            state['temperature_received_at'] = now
+            state['temperature_source'] = source
+            clocks['temperature'] = tick
+        return snapshot()
+
+
+@app.route('/api/device-status', methods=['GET', 'POST'])
+def device_status_api():
+    if request.method == 'POST':
+        return jsonify(apply_device_status(body()))
+    with LOCK:
+        result = snapshot()
+        return jsonify(
+            temp_sensor_connected=result['temp_sensor_connected'],
+            camera_connected=result['camera_connected'],
+            hardware_freshness=result['hardware_freshness'],
+            hardware_received_at=result['hardware_received_at'],
+            stream_url=result['stream_url'],
+        )
+
+
 @app.post('/api/settings')
 def settings():
     data = body()
@@ -394,14 +484,20 @@ def udp_discovery_worker():
             raw, addr = sock.recvfrom(4096)
             payload = json.loads(raw.decode('utf-8'))
             if isinstance(payload, dict):
-                stream_url = payload.get('stream_url')
-                if not stream_url and addr[0] not in ('127.0.0.1', '::1'):
-                    stream_url = f'http://{addr[0]}:81/stream'
-                if isinstance(stream_url, str) and stream_url.startswith(('http://', 'https://')):
-                    with LOCK:
-                        state['stream_url'] = stream_url
-                if 'temperature' in payload or 'temperature_c' in payload:
-                    ingest_telemetry_dict(payload)
+                if 'temp_sensor_connected' in payload or 'camera_connected' in payload:
+                    if payload.get('camera_connected') is True and 'stream_url' not in payload and addr[0] not in ('127.0.0.1', '::1'):
+                        payload['stream_url'] = f'http://{addr[0]}:81/stream'
+                    with app.test_request_context('/api/device-status', method='POST', json=payload):
+                        apply_device_status(payload)
+                else:
+                    stream_url = payload.get('stream_url')
+                    if not stream_url and addr[0] not in ('127.0.0.1', '::1'):
+                        stream_url = f'http://{addr[0]}:81/stream'
+                    if isinstance(stream_url, str) and stream_url.startswith(('http://', 'https://')):
+                        with LOCK:
+                            state['stream_url'] = stream_url
+                    if 'temperature' in payload or 'temperature_c' in payload:
+                        ingest_telemetry_dict(payload)
         except Exception:
             pass
 

@@ -5,13 +5,13 @@ import app as pg
 class Checks(unittest.TestCase):
  def setUp(self):
   self.c=pg.app.test_client();pg.clocks.clear();pg.history.clear()
-  pg.state.update(temperature=None,temperature_source=None,vision_source=None,chick_age_days=3,range_mode='test',test_min=32.,test_max=35.,heater_mode='auto',manual_heater='OFF')
+  pg.state.update(temperature=None,temp_sensor_connected=None,camera_connected=None,hardware_received_at=None,stream_url=None,temperature_source=None,vision_source=None,chick_age_days=3,range_mode='test',test_min=32.,test_max=35.,heater_mode='auto',manual_heater='OFF')
  def post(self,d):return self.c.post('/api/telemetry',json=d)
  def test_dashboard(self):
   r=self.c.get('/')
   self.assertEqual(r.status_code,200)
   html=r.get_data(as_text=True)
-  for token in ('diagnosis-banner','heater-display','heater-mode','manual-heater'):
+  for token in ('diagnosis-banner','heater-display','heater-mode','manual-heater','hw-temp-badge','hw-cam-badge'):
    self.assertIn(token,html)
  def test_boundaries(self):
   for t,s in [(30,'Too cold'),(32,'Within test range'),(35,'Within test range'),(36,'Too hot')]:
@@ -114,5 +114,37 @@ class Checks(unittest.TestCase):
   self.assertEqual(h.status_code,200)
   self.assertTrue(h.json['relay_active'])
   self.assertEqual(h.json['heater_command'],'ON')
+
+ def test_device_status_checks(self):
+  for bad in [{},{'temp_sensor_connected':'yes'},{'unknown':True}]:
+   self.assertEqual(self.c.post('/api/device-status',json=bad).status_code,400)
+  r=self.c.post('/api/device-status',json={
+   'temp_sensor_connected':True,
+   'camera_connected':True,
+   'temperature_c':33.1,
+   'stream_url':'http://10.52.132.205:81/stream',
+  })
+  self.assertEqual(r.status_code,200)
+  self.assertTrue(r.json['temp_sensor_connected'])
+  self.assertTrue(r.json['camera_connected'])
+  self.assertEqual(r.json['temperature'],33.1)
+  self.assertEqual(r.json['stream_url'],'http://10.52.132.205:81/stream')
+  codes={a['code'] for a in r.json['alerts']}
+  self.assertNotIn('TEMP_SENSOR_DISCONNECTED',codes)
+  self.assertNotIn('CAMERA_DISCONNECTED',codes)
+
+  r=self.c.post('/api/device-status',json={'temp_sensor_connected':False,'camera_connected':False})
+  self.assertEqual(r.status_code,200)
+  self.assertFalse(r.json['temp_sensor_connected'])
+  self.assertFalse(r.json['camera_connected'])
+  self.assertIsNone(r.json['stream_url'])
+  codes={a['code'] for a in r.json['alerts']}
+  self.assertIn('TEMP_SENSOR_DISCONNECTED',codes)
+  self.assertIn('CAMERA_DISCONNECTED',codes)
+
+  g=self.c.get('/api/device-status')
+  self.assertEqual(g.status_code,200)
+  self.assertFalse(g.json['temp_sensor_connected'])
+  self.assertFalse(g.json['camera_connected'])
 
 if __name__=='__main__':unittest.main()
