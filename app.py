@@ -1,13 +1,18 @@
 """PoultryGuard local prototype: explicit sources and independent freshness."""
+import base64
 from collections import deque
 from datetime import datetime, timezone
 import json
 from math import isfinite
+import os
 import socket
 from threading import Condition, RLock, Thread
 from time import monotonic, sleep
 from urllib.request import urlopen
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request, send_from_directory
+from py_vapid import Vapid
+from cryptography.hazmat.primitives import serialization
+from pywebpush import webpush, WebPushException
 
 app = Flask(__name__)
 LOCK = RLock()
@@ -19,6 +24,96 @@ STALE_SECONDS = 30
 ACTIVITY = {'NORMAL', 'LOW_ACTIVITY', 'HIGH_ACTIVITY_STAMPEDE', 'CAMERA_OFFLINE'}
 DISTRIBUTION = {'EVEN_DISTRIBUTION', 'ASYMMETRIC_DRAFT_CLUSTER', 'HEAT_ZONE_HUDDLING', 'PERIMETER_AVOIDANCE'}
 VISION_FIELDS = {'activity_score', 'activity_status', 'distribution_status', 'huddling_ratio', 'asymmetry_index', 'zones'}
+
+VAPID_FILE = os.path.join(os.path.dirname(__file__), 'data', 'vapid_keys.json')
+PUSH_SUBS_FILE = os.path.join(os.path.dirname(__file__), 'data', 'push_subscriptions.json')
+
+
+def load_or_create_vapid():
+    os.makedirs(os.path.dirname(VAPID_FILE), exist_ok=True)
+    if os.path.exists(VAPID_FILE):
+        try:
+            with open(VAPID_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    v = Vapid()
+    v.generate_keys()
+    raw_pub = v.public_key.public_bytes(
+        encoding=serialization.Encoding.X962,
+        format=serialization.PublicFormat.UncompressedPoint
+    )
+    b64_pub = base64.urlsafe_b64encode(raw_pub).rstrip(b'=').decode('ascii')
+    priv_pem = v.private_pem().decode('utf-8')
+    data = {'public_key': b64_pub, 'private_key': priv_pem}
+    with open(VAPID_FILE, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=2)
+    return data
+
+
+VAPID_KEYS = load_or_create_vapid()
+last_push_times = {}
+
+
+def load_push_subscriptions():
+    if os.path.exists(PUSH_SUBS_FILE):
+        try:
+            with open(PUSH_SUBS_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return []
+
+
+def save_push_subscriptions(subs):
+    os.makedirs(os.path.dirname(PUSH_SUBS_FILE), exist_ok=True)
+    with open(PUSH_SUBS_FILE, 'w', encoding='utf-8') as f:
+        json.dump(subs, f, indent=2)
+
+
+def trigger_web_push(title, body, tag='poultryguard-alert', force=False):
+    """Broadcast web push notification to all subscribed mobile/desktop browsers."""
+    now = monotonic()
+    if not force:
+        if now - last_push_times.get(tag, 0) < 60.0:
+            return
+    last_push_times[tag] = now
+
+    def _worker():
+        subs = load_push_subscriptions()
+        if not subs:
+            return
+        payload = json.dumps({
+            'title': title,
+            'body': body,
+            'tag': tag,
+            'icon': '/static/icons/icon-192.png',
+            'badge': '/static/icons/badge-72.png',
+            'url': '/',
+            'vibrate': [300, 150, 300, 150, 600]
+        })
+        active_subs = []
+        for sub in subs:
+            try:
+                webpush(
+                    subscription_info=sub,
+                    data=payload,
+                    vapid_private_key=VAPID_KEYS['private_key'],
+                    vapid_claims={'sub': 'mailto:admin@intitech.dev'},
+                    timeout=5
+                )
+                active_subs.append(sub)
+            except WebPushException as ex:
+                if ex.response is not None and ex.response.status_code in (404, 410):
+                    continue
+                active_subs.append(sub)
+            except Exception:
+                active_subs.append(sub)
+        if len(active_subs) != len(subs):
+            save_push_subscriptions(active_subs)
+
+    Thread(target=_worker, daemon=True).start()
+
 state = {'temperature': None,
          'temp_sensor_connected': None, 'camera_connected': None, 'hardware_received_at': None,
          'activity_score': None, 'activity_status': None,
@@ -224,6 +319,50 @@ def home():
     return render_template('index.html')
 
 
+@app.get('/sw.js')
+def service_worker():
+    response = send_from_directory('static', 'sw.js')
+    response.headers['Content-Type'] = 'application/javascript'
+    response.headers['Service-Worker-Allowed'] = '/'
+    return response
+
+
+@app.get('/manifest.json')
+def manifest():
+    response = send_from_directory('static', 'manifest.json')
+    response.headers['Content-Type'] = 'application/manifest+json'
+    return response
+
+
+@app.get('/api/push/vapid-public-key')
+def vapid_public_key():
+    return jsonify(publicKey=VAPID_KEYS['public_key'])
+
+
+@app.post('/api/push/subscribe')
+def push_subscribe():
+    sub = request.get_json(silent=True)
+    if not sub or 'endpoint' not in sub or 'keys' not in sub:
+        return jsonify(error='Invalid push subscription payload'), 400
+    subs = load_push_subscriptions()
+    subs = [s for s in subs if s.get('endpoint') != sub.get('endpoint')]
+    subs.append(sub)
+    save_push_subscriptions(subs)
+    return jsonify(status='subscribed', total=len(subs))
+
+
+@app.post('/api/push/test')
+def push_test():
+    trigger_web_push(
+        title='🚨 PoultryGuard Test Alert',
+        body='Phone notifications are active! Brooder alarms will reach your phone 24/7.',
+        tag='test-notification',
+        force=True
+    )
+    subs = load_push_subscriptions()
+    return jsonify(status='dispatched', subscribers=len(subs))
+
+
 @app.get('/assessment')
 def assessment_page():
     return render_template('assessment.html')
@@ -315,6 +454,15 @@ def receive(data, temperature_only=False):
         result = snapshot()
         history.append({'received_at': now, 'source': source, 'fields': updates,
                         'temperature_status': result['temperature_status']})
+        if result.get('temperature') is not None:
+            if result['temperature_status'] == 'Too cold':
+                trigger_web_push(f'❄️ Flock Cold Alert ({result["temperature"]:.1f}°C)',
+                                 f'Brooder temperature is below the {result.get("target_min")}°C safe target. Inspect heat source.',
+                                 tag='cold-alert')
+            elif result['temperature_status'] == 'Too hot':
+                trigger_web_push(f'🔥 Flock Heat Alert ({result["temperature"]:.1f}°C)',
+                                 f'Brooder temperature is above the {result.get("target_max")}°C safe target. Ventilate or raise heat lamp.',
+                                 tag='heat-alert')
         return jsonify(result)
 
 
@@ -615,6 +763,10 @@ def cv_stream_worker():
                 mean_brightness = float(np.mean(gray))
                 is_lights_out = mean_brightness < 22.0
                 light_status = 'LIGHTS_OUT' if is_lights_out else 'NORMAL'
+                if is_lights_out:
+                    trigger_web_push('🚨 CRITICAL: Brooder Lights Out!',
+                                     'Lighting failure detected. Risk of flock suffocation/trampling. Restore power immediately.',
+                                     tag='lighting-outage')
 
                 is_flash = False
                 if prev_gray is not None:
@@ -675,6 +827,9 @@ def cv_stream_worker():
                     current_status, status_color = 'LOW_ACTIVITY', (0, 215, 255)
                 elif stampede_duration >= 2.0:
                     current_status, status_color = 'HIGH_ACTIVITY_STAMPEDE', (0, 0, 255)
+                    trigger_web_push('⚠️ High Activity / Stampede Detected!',
+                                     'Erratic flock agitation detected. Check pen for disturbances or predators.',
+                                     tag='stampede-alert')
                 else:
                     current_status, status_color = 'NORMAL', (0, 255, 0)
 
