@@ -221,6 +221,26 @@ def home():
     return render_template('index.html')
 
 
+@app.get('/assessment')
+def assessment_page():
+    return render_template('assessment.html')
+
+
+@app.route('/api/assessment', methods=['GET', 'POST'])
+def assessment_api():
+    assessment_file = os.path.join(os.path.dirname(__file__), 'data', 'farm_assessment.json')
+    if request.method == 'POST':
+        payload = request.get_json(silent=True) or {}
+        os.makedirs(os.path.dirname(assessment_file), exist_ok=True)
+        with open(assessment_file, 'w', encoding='utf-8') as f:
+            json.dump(payload, f, indent=2)
+        return jsonify(status='saved', timestamp=payload.get('timestamp'))
+    if os.path.exists(assessment_file):
+        with open(assessment_file, 'r', encoding='utf-8') as f:
+            return jsonify(json.load(f))
+    return jsonify(status='empty')
+
+
 @app.get('/api/telemetry')
 def get_telemetry():
     with LOCK:

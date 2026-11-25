@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>PoultryGuard — Farm Assessment Form</title>
+  <style>
+    :root {
+      --bg: #0d1410;
+      --card-bg: #14221b;
+      --border: #233c2e;
+      --text: #e2ede5;
+      --muted: #8fa896;
+      --accent: #22c55e;
+      --accent-hover: #16a34a;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 16px; max-width: 680px; margin: 0 auto; line-height: 1.5; }
+    header { margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+    h1 { font-size: 1.4rem; color: #fff; margin-bottom: 6px; }
+    .subtitle { font-size: 0.85rem; color: var(--muted); }
+    .nav-link { display: inline-block; margin-top: 8px; color: var(--accent); text-decoration: none; font-size: 0.85rem; }
+    
+    .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 18px; }
+    .card-title { font-size: 1.05rem; font-weight: 600; color: #fff; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
+    .card-title .badge { font-size: 0.7rem; background: rgba(34,197,94,0.15); color: var(--accent); padding: 3px 8px; border-radius: 12px; }
+    
+    .form-group { margin-bottom: 14px; }
+    label { display: block; font-size: 0.85rem; font-weight: 500; color: #c4d6c9; margin-bottom: 6px; }
+    input[type="text"], input[type="number"], select, textarea {
+      width: 100%; background: #0b130e; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 12px; color: #fff; font-size: 0.95rem; outline: none; transition: border-color 0.2s;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    
+    .checkbox-group { display: flex; flex-direction: column; gap: 8px; }
+    .checkbox-label { display: flex; align-items: center; gap: 8px; font-size: 0.88rem; color: var(--text); cursor: pointer; }
+    input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+    
+    .btn { display: block; width: 100%; padding: 14px; border: none; border-radius: 10px; font-size: 1rem; font-weight: 600; cursor: pointer; text-align: center; }
+    .btn-primary { background: var(--accent); color: #042410; margin-bottom: 10px; }
+    .btn-secondary { background: #1c2e24; color: #b7cebf; border: 1px solid var(--border); }
+    .alert-box { padding: 12px; border-radius: 8px; margin-bottom: 14px; font-size: 0.85rem; display: none; }
+    .alert-success { background: rgba(34,197,94,0.15); color: #86efac; border: 1px solid rgba(34,197,94,0.3); }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>PoultryGuard Field Assessment</h1>
+    <p class="subtitle">On-site Brooder Feasibility & Requirements Sheet</p>
+    <a href="/" class="nav-link">&larr; Back to Live Brooder Dashboard</a>
+  </header>
+
+  <div id="saveAlert" class="alert-box alert-success">Response saved to local storage and synced!</div>
+
+  <form id="assessmentForm">
+
+    <!-- PRIORITY 5 -->
+    <div class="card" style="border-color: #2e593e;">
+      <div class="card-title">
+        <span>🚨 Priority 5 Questions</span>
+        <span class="badge">Fill First</span>
+      </div>
+      <div class="form-group">
+        <label>1. Bird Type, Count & Age</label>
+        <input type="text" id="flock_basic" placeholder="e.g. 500 Broilers (Ross 308), Day 4">
+      </div>
+      <div class="form-group">
+        <label>2. Heater Type & Mounting Height</label>
+        <input type="text" id="heater_basic" placeholder="e.g. Charcoal pot & 250W bulb, 45cm above litter">
+      </div>
+      <div class="form-group">
+        <label>3. How Farmer Spots Cold vs Heat Stress</label>
+        <textarea id="farmer_signs" rows="2" placeholder="Cold: tight huddling, loud crying. Hot: panting, crowding outer walls."></textarea>
+      </div>
+      <div class="form-group">
+        <label>4. Overhead Camera Mount Location & Ceiling Height</label>
+        <input type="text" id="mount_basic" placeholder="e.g. Wooden roof truss, 1.8m above floor">
+      </div>
+      <div class="form-group">
+        <label>5. Biggest Loss / Headache During Brooding</label>
+        <textarea id="biggest_headache" rows="2" placeholder="e.g. Sudden night chills and chicks trampling when lights go out."></textarea>
+      </div>
+    </div>
+
+    <!-- SECTION 1 -->
+    <div class="card">
+      <div class="card-title">1. Brooder Pen Physical Geometry</div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Brooder Shape</label>
+          <select id="pen_shape">
+            <option value="circular">Circular Ring</option>
+            <option value="rectangular">Rectangular Pen</option>
+            <option value="square">Square Pen</option>
+            <option value="irregular">Irregular Pen</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Wall / Surround Height (cm)</label>
+          <input type="number" id="wall_height" placeholder="e.g. 45">
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Length / Diameter (m)</label>
+          <input type="number" step="0.1" id="dim_length" placeholder="e.g. 2.4">
+        </div>
+        <div class="form-group">
+          <label>Width (m) (if rectangular)</label>
+          <input type="number" step="0.1" id="dim_width" placeholder="e.g. 2.0">
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Litter / Bedding Material</label>
+        <input type="text" id="litter_type" placeholder="e.g. Dry wood shavings (3 inches)">
+      </div>
+    </div>
+
+    <!-- SECTION 2 -->
+    <div class="card">
+      <div class="card-title">2. Ground-Truth Temperature Readings (°C)</div>
+      <p style="font-size:0.75rem; color:var(--muted); margin-bottom:12px;">Take spot readings ~10 cm above litter without disturbing chicks.</p>
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Center (Directly under heat)</label>
+          <input type="number" step="0.1" id="temp_center" placeholder="e.g. 34.5">
+        </div>
+        <div class="form-group">
+          <label>Middle Comfort Ring</label>
+          <input type="number" step="0.1" id="temp_mid" placeholder="e.g. 31.8">
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="form-group">
+          <label>Outer Perimeter / Wall</label>
+          <input type="number" step="0.1" id="temp_outer" placeholder="e.g. 28.5">
+        </div>
+        <div class="form-group">
+          <label>Near Draft Opening</label>
+          <input type="number" step="0.1" id="temp_draft" placeholder="e.g. 26.2">
+        </div>
+      </div>
+    </div>
+
+    <!-- SECTION 3 -->
+    <div class="card">
+      <div class="card-title">3. Nighttime, Lighting & Power</div>
+      <div class="checkbox-group">
+        <label class="checkbox-label">
+          <input type="checkbox" id="night_24h_light">
+          Chicks have 24/7 continuous light during brooding
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" id="night_trampling_risk">
+          Farmer has experienced chicks trampling each other when lights cut out
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" id="has_backup_power">
+          Generator or solar inverter backup exists on-site
+        </label>
+      </div>
+      <div class="form-group" style="margin-top:14px;">
+        <label>Distance to Nearest AC Wall Socket (meters)</label>
+        <input type="number" id="socket_dist" placeholder="e.g. 6">
+      </div>
+      <div class="form-group">
+        <label>Wi-Fi / Connectivity in Brooder</label>
+        <select id="wifi_status">
+          <option value="good_wifi">Good 2.4 GHz Farm Wi-Fi</option>
+          <option value="weak_wifi">Weak Wi-Fi</option>
+          <option value="hotspot">No Wi-Fi (Uses phone hotspot)</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- SECTION 4 -->
+    <div class="card">
+      <div class="card-title">4. Farmer Validation & Feedback</div>
+      <div class="form-group">
+        <label>Would phone / audio alarms be useful during the night?</label>
+        <select id="farmer_alarm_interest">
+          <option value="yes">Yes, extremely helpful</option>
+          <option value="maybe">Maybe, depending on volume</option>
+          <option value="no">No</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Willing to test PoultryGuard prototype for 1–2 weeks?</label>
+        <select id="farmer_test_willingness">
+          <option value="yes">Yes, happy to test</option>
+          <option value="need_convincing">Wants to see it work first</option>
+          <option value="no">No</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>General Notes / Observations from Visit</label>
+        <textarea id="visit_notes" rows="3" placeholder="Any extra observations, photos taken, or specific farmer remarks."></textarea>
+      </div>
+    </div>
+
+    <button type="button" class="btn btn-primary" onclick="saveAssessment()">💾 Save & Sync Assessment</button>
+    <button type="button" class="btn btn-secondary" onclick="exportWhatsApp()">📋 Copy WhatsApp Summary</button>
+
+  </form>
+
+  <script>
+    const formFields = [
+      'flock_basic', 'heater_basic', 'farmer_signs', 'mount_basic', 'biggest_headache',
+      'pen_shape', 'wall_height', 'dim_length', 'dim_width', 'litter_type',
+      'temp_center', 'temp_mid', 'temp_outer', 'temp_draft',
+      'socket_dist', 'wifi_status', 'farmer_alarm_interest', 'farmer_test_willingness', 'visit_notes'
+    ];
+    const checkboxFields = ['night_24h_light', 'night_trampling_risk', 'has_backup_power'];
+
+    // Load from localStorage on startup
+    window.onload = function() {
+      formFields.forEach(id => {
+        const val = localStorage.getItem('pg_' + id);
+        if (val !== null) document.getElementById(id).value = val;
+      });
+      checkboxFields.forEach(id => {
+        const val = localStorage.getItem('pg_' + id);
+        if (val !== null) document.getElementById(id).checked = (val === 'true');
+      });
+    };
+
+    // Auto-save on every change
+    document.querySelectorAll('input, select, textarea').forEach(el => {
+      el.addEventListener('input', () => {
+        if (el.type === 'checkbox') {
+          localStorage.setItem('pg_' + el.id, el.checked);
+        } else {
+          localStorage.setItem('pg_' + el.id, el.value);
+        }
+      });
+    });
+
+    async function saveAssessment() {
+      const payload = {};
+      formFields.forEach(id => payload[id] = document.getElementById(id).value);
+      checkboxFields.forEach(id => payload[id] = document.getElementById(id).checked);
+      payload.timestamp = new Date().toISOString();
+
+      try {
+        const res = await fetch('/api/assessment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const alert = document.getElementById('saveAlert');
+        alert.style.display = 'block';
+        alert.innerText = 'Saved locally and synced to PoultryGuard server!';
+        setTimeout(() => alert.style.display = 'none', 4000);
+      } catch (e) {
+        const alert = document.getElementById('saveAlert');
+        alert.style.display = 'block';
+        alert.innerText = 'Saved locally on phone (Offline mode).';
+        setTimeout(() => alert.style.display = 'none', 4000);
+      }
+    }
+
+    function exportWhatsApp() {
+      const flock = document.getElementById('flock_basic').value || 'N/A';
+      const heater = document.getElementById('heater_basic').value || 'N/A';
+      const mount = document.getElementById('mount_basic').value || 'N/A';
+      const signs = document.getElementById('farmer_signs').value || 'N/A';
+      const headache = document.getElementById('biggest_headache').value || 'N/A';
+      const shape = document.getElementById('pen_shape').value || 'N/A';
+      const len = document.getElementById('dim_length').value || 'N/A';
+      const tCenter = document.getElementById('temp_center').value || 'N/A';
+      const tMid = document.getElementById('temp_mid').value || 'N/A';
+
+      const summary = `*PoultryGuard Farm Assessment Summary*\n\n` +
+        `🐥 *Flock:* ${flock}\n` +
+        `🔥 *Heater:* ${heater}\n` +
+        `📐 *Pen:* ${shape} (${len}m)\n` +
+        `🌡️ *Temps:* Center: ${tCenter}°C | Mid: ${tMid}°C\n` +
+        `📷 *Mount:* ${mount}\n` +
+        `⚠️ *Stress Signs:* ${signs}\n` +
+        `💥 *Main Issue:* ${headache}`;
+
+      navigator.clipboard.writeText(summary).then(() => {
+        alert('Copied summary to clipboard! You can paste directly into WhatsApp.');
+      }).catch(() => {
+        prompt('Copy your WhatsApp summary below:', summary);
+      });
+    }
+  </script>
+</body>
+</html>
