@@ -503,7 +503,7 @@ def udp_discovery_worker():
 
 
 def iter_mjpeg_frames(url, cv2, np, timeout=5.0):
-    """Read multipart MJPEG stream directly over HTTP without FFmpeg 30s stalls."""
+    """Read multipart MJPEG stream directly over HTTP without buffering lag."""
     with urlopen(url, timeout=timeout) as resp:
         buf = bytearray()
         while True:
@@ -515,13 +515,18 @@ def iter_mjpeg_frames(url, cv2, np, timeout=5.0):
                 start = buf.find(b'\xff\xd8')
                 end = buf.find(b'\xff\xd9', start + 2) if start != -1 else -1
                 if start != -1 and end != -1:
+                    # Skip any backlog of older frames to eliminate motion reflection delay
+                    next_start = buf.find(b'\xff\xd8', end + 2)
+                    if next_start != -1:
+                        del buf[:next_start]
+                        continue
                     jpg = bytes(buf[start:end + 2])
                     del buf[:end + 2]
                     frame = cv2.imdecode(np.frombuffer(jpg, dtype=np.uint8), cv2.IMREAD_COLOR)
                     if frame is not None:
                         yield frame
                 else:
-                    if len(buf) > 524288:
+                    if len(buf) > 262144:
                         buf.clear()
                     break
 
