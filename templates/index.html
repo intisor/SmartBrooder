@@ -283,25 +283,10 @@
             <h1>PoultryGuard V1</h1>
             <p class="muted">Autonomous Smart Brooder System · Team Ebenezer</p>
         </div>
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <button id="push-btn" type="button" style="padding:6px 14px;font-size:12px;border-radius:20px;cursor:pointer;background:#18733c;border:1px solid #145e31;color:white;font-weight:600;" onclick="enablePushNotifications()">📲 Phone Alerts: Enable</button>
-            <button id="alarm-toggle-btn" type="button" style="padding:6px 14px;font-size:12px;border-radius:20px;cursor:pointer;background:#eef4f0;border:1px solid #c7d4cb;color:#1c3624;font-weight:600;" onclick="toggleAudioAlarm()">🔔 Night Alarm: OFF</button>
-            <span id="system-badge" class="badge">Connecting…</span>
-        </div>
+        <span id="system-badge" class="badge">Connecting…</span>
     </header>
 
     <p id="connection" role="status" style="display:none;"></p>
-
-    <!-- Push Notification Callout Banner -->
-    <div id="push-prompt-banner" style="background:#ecfdf5;border:1.5px solid #a7f3d0;color:#065f46;padding:12px 16px;border-radius:12px;margin-bottom:14px;display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-        <div style="font-size:13px;font-weight:600;">
-            📲 <strong>24/7 Phone Lock-Screen Alerts:</strong> Receive instant native Chrome alerts & vibrations in your pocket when power fails, lights go out, or chicks huddle.
-        </div>
-        <div style="display:flex;gap:8px;">
-            <button type="button" onclick="enablePushNotifications()" style="padding:6px 14px;background:#18733c;color:white;border:none;border-radius:8px;font-weight:700;font-size:12px;cursor:pointer;">Turn On Phone Alerts</button>
-            <button type="button" onclick="dismissPushPrompt()" style="padding:6px 10px;background:transparent;border:none;color:#065f46;font-size:12px;cursor:pointer;text-decoration:underline;">Dismiss</button>
-        </div>
-    </div>
 
     <!-- Prescriptive Diagnosis Banner -->
     <section id="diagnosis-banner" class="action-banner severity-normal" aria-live="polite">
@@ -545,36 +530,25 @@ async function sendSettings(event) {
 }
 el('settings-form').addEventListener('submit', sendSettings);
 
-// Web Audio API Nighttime Alarm
-let audioAlarmEnabled = false;
+// Web Audio API Alarm (Auto-enabled by default for flock safety)
+let audioAlarmEnabled = true;
 let audioCtx = null;
 let alarmInterval = null;
 
-function toggleAudioAlarm() {
-    audioAlarmEnabled = !audioAlarmEnabled;
-    const btn = el('alarm-toggle-btn');
-    if (audioAlarmEnabled) {
+function unlockAudio() {
+    try {
         if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         if (audioCtx.state === 'suspended') audioCtx.resume();
-        btn.innerText = '🔔 Night Alarm: ACTIVE';
-        btn.style.background = '#18733c';
-        btn.style.color = '#ffffff';
-        btn.style.borderColor = '#18733c';
-        playBeep(700, 0.15);
-    } else {
-        btn.innerText = '🔕 Night Alarm: OFF';
-        btn.style.background = '#eef4f0';
-        btn.style.color = '#1c3624';
-        btn.style.borderColor = '#c7d4cb';
-        stopAlarm();
-    }
+    } catch (_) {}
 }
+['click', 'touchstart', 'keydown'].forEach(evt => {
+    window.addEventListener(evt, unlockAudio, { once: true, passive: true });
+});
 
 function playBeep(freq = 880, duration = 0.25) {
     if (!audioAlarmEnabled) return;
     try {
-        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        if (audioCtx.state === 'suspended') audioCtx.resume();
+        unlockAudio();
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
         osc.type = 'sawtooth';
@@ -878,9 +852,8 @@ async function poll() {
     }
 }
 
-// Web Push & Background Notifications Management
+// Automatic Web Push & Background Permissions
 let swRegistration = null;
-let pushSubscribed = false;
 
 function urlB64ToUint8Array(base64String) {
     const padding = '='.repeat((4 - base64String.length % 4) % 4);
@@ -893,136 +866,61 @@ function urlB64ToUint8Array(base64String) {
     return outputArray;
 }
 
-async function initPushService() {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-        console.warn('Push messaging is not supported in this browser.');
-        const btn = el('push-btn');
-        if (btn) btn.style.display = 'none';
-        return;
-    }
+async function autoInitPushAndPermissions() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
 
     try {
         swRegistration = await navigator.serviceWorker.register('/sw.js');
-        const subscription = await swRegistration.pushManager.getSubscription();
-        pushSubscribed = !(subscription === null);
-        updatePushUI();
-
-        // Check permission state for callout banner
-        if (Notification.permission === 'default' && !sessionStorage.getItem('dismiss_push_prompt')) {
-            const promptBanner = el('push-prompt-banner');
-            if (promptBanner) promptBanner.style.display = 'flex';
+        if (window.Notification) {
+            if (Notification.permission === 'granted') {
+                await ensurePushSubscription();
+            } else if (Notification.permission === 'default') {
+                // Request permission automatically on first opening
+                Notification.requestPermission().then(permission => {
+                    if (permission === 'granted') ensurePushSubscription();
+                });
+            }
         }
     } catch (err) {
-        console.error('Service Worker registration failed:', err);
+        console.warn('Auto push initialization:', err);
     }
 }
 
-function updatePushUI() {
-    const btn = el('push-btn');
-    const testBtn = el('test-push-btn');
-    if (!btn) return;
-
-    if (window.Notification && Notification.permission === 'denied') {
-        btn.textContent = '🚫 Push: Blocked';
-        btn.style.background = '#fef2f2';
-        btn.style.borderColor = '#fecaca';
-        btn.style.color = '#991b1b';
-        btn.disabled = true;
-        if (testBtn) testBtn.style.display = 'none';
-        return;
-    }
-
-    if (pushSubscribed) {
-        btn.textContent = '🔔 Phone Push: Active';
-        btn.style.background = '#d1fae5';
-        btn.style.borderColor = '#a7f3d0';
-        btn.style.color = '#065f46';
-        if (testBtn) testBtn.style.display = 'inline-block';
-        const promptBanner = el('push-prompt-banner');
-        if (promptBanner) promptBanner.style.display = 'none';
-    } else {
-        btn.textContent = '📲 Phone Push: Enable';
-        btn.style.background = '#18733c';
-        btn.style.borderColor = '#145e31';
-        btn.style.color = '#ffffff';
-        if (testBtn) testBtn.style.display = 'none';
-    }
-}
-
-function dismissPushPrompt() {
-    const promptBanner = el('push-prompt-banner');
-    if (promptBanner) promptBanner.style.display = 'none';
-    sessionStorage.setItem('dismiss_push_prompt', 'true');
-}
-
-async function enablePushNotifications() {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-        alert('Push notifications are not supported by this browser. Please use Chrome on Android or Desktop.');
-        return;
-    }
-
+async function ensurePushSubscription() {
+    if (!swRegistration) return;
     try {
-        const permission = await Notification.requestPermission();
-        if (permission !== 'granted') {
-            updatePushUI();
-            alert('Notification permission was not granted. Please enable notifications in your browser site settings.');
-            return;
-        }
-
-        if (!swRegistration) {
-            swRegistration = await navigator.serviceWorker.register('/sw.js');
-        }
-
-        // Fetch server VAPID public key
-        const keyRes = await fetch('/api/push/vapid-public-key');
-        const keyData = await keyRes.json();
-        const convertedVapidKey = urlB64ToUint8Array(keyData.publicKey);
-
-        // Subscribe with FCM/Browser push service
-        const subscription = await swRegistration.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: convertedVapidKey
-        });
-
-        // Send subscription object to Flask backend
-        const subRes = await fetch('/api/push/subscribe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(subscription)
-        });
-
-        if (subRes.ok) {
-            pushSubscribed = true;
-            updatePushUI();
-            // Show immediate confirmation notification
-            swRegistration.showNotification('🎉 PoultryGuard Linked to Phone', {
-                body: 'You will now receive instant brooder safety alerts directly on your phone lock screen!',
-                icon: '/static/icons/icon-192.png',
-                badge: '/static/icons/badge-72.png',
-                vibrate: [200, 100, 200]
+        let subscription = await swRegistration.pushManager.getSubscription();
+        if (!subscription) {
+            const keyRes = await fetch('/api/push/vapid-public-key');
+            const keyData = await keyRes.json();
+            const convertedVapidKey = urlB64ToUint8Array(keyData.publicKey);
+            subscription = await swRegistration.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: convertedVapidKey
+            });
+            await fetch('/api/push/subscribe', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(subscription)
             });
         }
-    } catch (err) {
-        console.error('Failed to enable push notifications:', err);
-        alert('Error enabling push notifications: ' + err.message);
+    } catch (e) {
+        console.warn('Push subscription negotiation:', e);
     }
 }
 
-async function sendTestPush() {
-    const testBtn = el('test-push-btn');
-    if (testBtn) testBtn.textContent = '⏳ Sending…';
-    try {
-        const res = await fetch('/api/push/test', { method: 'POST' });
-        const data = await res.json();
-        if (data.status === 'dispatched') {
-            if (testBtn) testBtn.textContent = '✅ Sent to Phone!';
-            setTimeout(() => { if (testBtn) testBtn.textContent = '⚡ Test Alert'; }, 3000);
-        }
-    } catch (e) {
-        if (testBtn) testBtn.textContent = '❌ Failed';
-        setTimeout(() => { if (testBtn) testBtn.textContent = '⚡ Test Alert'; }, 3000);
+// Ensure permission request fires on first screen touch if browser required user gesture
+function requestPermissionOnInteraction() {
+    unlockAudio();
+    if (window.Notification && Notification.permission === 'default') {
+        Notification.requestPermission().then(permission => {
+            if (permission === 'granted') ensurePushSubscription();
+        });
     }
 }
+['click', 'touchstart'].forEach(evt => {
+    window.addEventListener(evt, requestPermissionOnInteraction, { once: true, passive: true });
+});
 
 // In-tab fallback notification tracker
 let lastTabNotifTime = 0;
@@ -1050,7 +948,7 @@ function maybeShowTabNotification(alerts) {
 }
 
 poll();
-initPushService();
+autoInitPushAndPermissions();
 
 </script>
 </body>
