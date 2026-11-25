@@ -23,5 +23,8 @@ Thumbs.db
 .pio/
 
 *.mp4
+*.ogg
+tools/
+*.exe
 scratch_frames/
 

@@ -285,9 +285,12 @@
 
     <p id="connection" role="status" class="muted" style="margin-bottom:10px;">Connecting to dashboard server…</p>
 
-    <div id="hardware-bar" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+    <div id="hardware-bar" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
         <span id="hw-temp-badge" class="badge">Temp Sensor (DS18B20): Waiting…</span>
         <span id="hw-cam-badge" class="badge">ESP32 Camera: Waiting…</span>
+        <span id="hw-light-badge" class="badge">💡 Light: Waiting…</span>
+        <button id="alarm-toggle-btn" type="button" style="padding:4px 12px;font-size:12px;border-radius:20px;cursor:pointer;background:#eef4f0;border:1px solid #c7d4cb;color:#1c3624;font-weight:600;" onclick="toggleAudioAlarm()">🔔 Night Alarm: OFF</button>
+        <a href="/assessment" style="padding:4px 12px;font-size:12px;border-radius:20px;background:#eef4f0;border:1px solid #c7d4cb;text-decoration:none;font-weight:600;color:#1c3624;">📋 Field Assessment Form</a>
     </div>
 
     <!-- Prescriptive Diagnosis Banner -->
@@ -366,6 +369,22 @@
         <div id="alerts" class="muted">Waiting for telemetry data.</div>
     </section>
 
+    <!-- 24-Hour Trend Analytics -->
+    <section class="card" style="margin-top:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+            <h2 style="margin:0;">Brooder Temperature &amp; Activity History</h2>
+            <span id="chart-points-count" class="muted" style="font-size:12px;">Waiting for telemetry buffer…</span>
+        </div>
+        <div style="position:relative;width:100%;overflow-x:auto;">
+            <canvas id="trend-canvas" width="800" height="210" style="display:block;width:100%;max-height:220px;background:#0d1410;border-radius:12px;"></canvas>
+        </div>
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12px;margin-top:10px;color:#4b5563;">
+            <span><strong style="color:#22c55e;">━━</strong> Temperature (°C)</span>
+            <span><strong style="color:#38bdf8;">━━</strong> Motion Activity Score (0–1.0)</span>
+            <span><strong style="color:#f59e0b;border-bottom:1px dashed #f59e0b;">┅┅</strong> Safe Target Band</span>
+        </div>
+    </section>
+
     <!-- Collapsible Advanced Settings (Keeps default UI 100% clean out-of-the-box) -->
     <details id="settings-drawer" class="settings-drawer">
         <summary>⚙️ Brooder Configuration &amp; Manual Overrides (Optional)</summary>
@@ -390,6 +409,12 @@
                     <select id="manual-heater">
                         <option value="OFF">OFF</option>
                         <option value="ON">ON</option>
+                    </select>
+                </label>
+                <label>Pen Geometry 
+                    <select id="pen-shape">
+                        <option value="circular">Circular Brooder Ring</option>
+                        <option value="rectangular">Rectangular Pen</option>
                     </select>
                 </label>
                 <button type="submit">Save settings</button>
@@ -490,7 +515,8 @@ async function sendSettings(event) {
                 test_min: Number(el('minimum').value),
                 test_max: Number(el('maximum').value),
                 heater_mode: el('heater-mode').value,
-                manual_heater: el('manual-heater').value
+                manual_heater: el('manual-heater').value,
+                pen_shape: el('pen-shape').value
             })
         });
         const data = await response.json();
@@ -502,6 +528,163 @@ async function sendSettings(event) {
     }
 }
 el('settings-form').addEventListener('submit', sendSettings);
+
+// Web Audio API Nighttime Alarm
+let audioAlarmEnabled = false;
+let audioCtx = null;
+let alarmInterval = null;
+
+function toggleAudioAlarm() {
+    audioAlarmEnabled = !audioAlarmEnabled;
+    const btn = el('alarm-toggle-btn');
+    if (audioAlarmEnabled) {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        btn.innerText = '🔔 Night Alarm: ACTIVE';
+        btn.style.background = '#18733c';
+        btn.style.color = '#ffffff';
+        btn.style.borderColor = '#18733c';
+        playBeep(700, 0.15);
+    } else {
+        btn.innerText = '🔕 Night Alarm: OFF';
+        btn.style.background = '#eef4f0';
+        btn.style.color = '#1c3624';
+        btn.style.borderColor = '#c7d4cb';
+        stopAlarm();
+    }
+}
+
+function playBeep(freq = 880, duration = 0.25) {
+    if (!audioAlarmEnabled) return;
+    try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    } catch (e) {}
+}
+
+function triggerAlarmPattern() {
+    if (!audioAlarmEnabled || alarmInterval) return;
+    playBeep(880, 0.25);
+    alarmInterval = setInterval(() => {
+        playBeep(880, 0.25);
+        setTimeout(() => playBeep(660, 0.25), 300);
+    }, 1800);
+}
+
+function stopAlarm() {
+    if (alarmInterval) {
+        clearInterval(alarmInterval);
+        alarmInterval = null;
+    }
+}
+
+// Draw 24-Hour Historical Canvas Trend Chart
+let lastChartDraw = 0;
+async function drawTrendCanvas(targetMin, targetMax) {
+    const nowSec = Date.now();
+    if (nowSec - lastChartDraw < 3000) return;
+    lastChartDraw = nowSec;
+
+    const canvas = el('trend-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+
+    try {
+        const res = await fetch('/api/history');
+        const json = await res.json();
+        const items = json.history || [];
+        el('chart-points-count').textContent = items.length + ' history points logged';
+        if (items.length < 2) return;
+
+        ctx.clearRect(0, 0, w, h);
+
+        const padL = 45, padR = 25, padT = 25, padB = 30;
+        const chartW = w - padL - padR;
+        const chartH = h - padT - padB;
+
+        const minT = 20.0, maxT = 42.0;
+        const getY = t => padT + chartH - ((Math.max(minT, Math.min(maxT, t)) - minT) / (maxT - minT)) * chartH;
+        const getX = (idx, total) => padL + (idx / Math.max(1, total - 1)) * chartW;
+
+        ctx.strokeStyle = '#1e2d24';
+        ctx.lineWidth = 1;
+        for (let t = 20; t <= 40; t += 5) {
+            const y = getY(t);
+            ctx.beginPath();
+            ctx.moveTo(padL, y);
+            ctx.lineTo(w - padR, y);
+            ctx.stroke();
+
+            ctx.fillStyle = '#6b7280';
+            ctx.font = '11px sans-serif';
+            ctx.fillText(t + '°C', 10, y + 4);
+        }
+
+        const tLow = targetMin || 32, tHigh = targetMax || 35;
+        const yHigh = getY(tHigh), yLow = getY(tLow);
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
+        ctx.fillRect(padL, yHigh, chartW, yLow - yHigh);
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.4)';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(padL, yHigh); ctx.lineTo(w - padR, yHigh);
+        ctx.moveTo(padL, yLow); ctx.lineTo(w - padR, yLow);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const tempPoints = [];
+        const actPoints = [];
+        items.forEach((item, idx) => {
+            const f = item.fields || {};
+            if (typeof f.temperature === 'number') {
+                tempPoints.push({ x: getX(idx, items.length), y: getY(f.temperature) });
+            }
+            if (typeof f.activity_score === 'number') {
+                const actY = padT + chartH - (f.activity_score * (chartH * 0.45));
+                actPoints.push({ x: getX(idx, items.length), y: actY });
+            }
+        });
+
+        if (actPoints.length > 1) {
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            actPoints.forEach((pt, i) => {
+                if (i === 0) ctx.moveTo(pt.x, pt.y);
+                else ctx.lineTo(pt.x, pt.y);
+            });
+            ctx.stroke();
+        }
+
+        if (tempPoints.length > 1) {
+            ctx.strokeStyle = '#22c55e';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            tempPoints.forEach((pt, i) => {
+                if (i === 0) ctx.moveTo(pt.x, pt.y);
+                else ctx.lineTo(pt.x, pt.y);
+            });
+            ctx.stroke();
+
+            const last = tempPoints[tempPoints.length - 1];
+            ctx.fillStyle = '#22c55e';
+            ctx.beginPath();
+            ctx.arc(last.x, last.y, 4, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    } catch (e) {}
+}
 
 async function quickHeater(mode, manualState) {
     try {
@@ -563,6 +746,21 @@ function show(data) {
     setHardwareBadge(el('hw-temp-badge'), 'Temp Sensor (DS18B20)', data.temp_sensor_connected);
     setHardwareBadge(el('hw-cam-badge'), 'ESP32 Camera', data.camera_connected);
     
+    // Light badge
+    const lightBadge = el('hw-light-badge');
+    if (data.light_status === 'LIGHTS_OUT') {
+        lightBadge.textContent = '💡 LIGHTS OUT (Critical Risk)';
+        lightBadge.style.background = '#fee2e2';
+        lightBadge.style.color = '#991b1b';
+        lightBadge.style.borderColor = '#fecaca';
+    } else {
+        const lxText = data.light_brightness !== null && data.light_brightness !== undefined ? ` (${Math.round(data.light_brightness)} lx)` : '';
+        lightBadge.textContent = '💡 Light: Normal' + lxText;
+        lightBadge.style.background = '#d1fae5';
+        lightBadge.style.color = '#065f46';
+        lightBadge.style.borderColor = '#a7f3d0';
+    }
+
     // Always default to unified integrated /api/stream out of the box
     if (!currentConnectedUrl && !manualDisconnect) {
         connectStream('/api/stream');
@@ -606,15 +804,28 @@ function show(data) {
 
     // Alerts
     el('alerts').replaceChildren();
+    let hasCriticalAlarm = false;
     for (const alert of data.alerts) {
         const item = document.createElement('div');
         item.className = 'alert-item ' + (alert.severity || 'warning');
         item.textContent = alert.message;
         el('alerts').append(item);
+        if (alert.severity === 'danger' || alert.severity === 'cold') {
+            hasCriticalAlarm = true;
+        }
     }
     if (!data.alerts.length) {
         el('alerts').textContent = status.startsWith('Within') ? 'All brooder parameters nominal. System operating automatically.' : 'No alerts active.';
     }
+
+    if (hasCriticalAlarm) {
+        triggerAlarmPattern();
+    } else {
+        stopAlarm();
+    }
+
+    // Refresh 24-hour trend canvas
+    drawTrendCanvas(data.target_min, data.target_max);
 
     // Populate initial form state
     if (initial) {
@@ -624,6 +835,7 @@ function show(data) {
         el('maximum').value = data.test_max;
         el('heater-mode').value = data.heater_mode;
         el('manual-heater').value = data.manual_heater;
+        el('pen-shape').value = data.pen_shape || 'circular';
         initial = false;
     }
 }

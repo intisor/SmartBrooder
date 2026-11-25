@@ -25,6 +25,7 @@ state = {'temperature': None,
          'distribution_status': None, 'huddling_ratio': None, 'asymmetry_index': None,
          'zones': None, 'chick_age_days': 3, 'range_mode': 'test',
          'test_min': 32.0, 'test_max': 35.0, 'heater_mode': 'auto', 'manual_heater': 'OFF',
+         'pen_shape': 'circular', 'light_status': 'NORMAL', 'light_brightness': None,
          'stream_url': None,
          'temperature_received_at': None, 'vision_received_at': None,
          'temperature_source': None, 'vision_source': None}
@@ -171,6 +172,8 @@ def snapshot():
             alerts.append({'code': activity, 'message': messages[activity], 'severity': 'warning'})
     if not camera_offline and freshness('distribution_status') == 'fresh' and state['distribution_status'] != 'EVEN_DISTRIBUTION':
         alerts.append({'code': 'DISTRIBUTION_OBSERVATION', 'message': 'Unusual distribution reported. Inspect the flock; the cause is unconfirmed.', 'severity': 'warning'})
+    if state.get('light_status') == 'LIGHTS_OUT':
+        alerts.append({'code': 'LIGHTING_OUTAGE', 'message': 'Brooder lighting failure detected. High risk of flock panic and corner trampling. Restore light immediately.', 'severity': 'danger'})
     field_freshness = {key: freshness(key) for key in VISION_FIELDS}
     if camera_offline:
         for key in VISION_FIELDS - {'activity_status'}:
@@ -415,11 +418,15 @@ def device_status_api():
 @app.post('/api/settings')
 def settings():
     data = body()
-    allowed_settings = {'chick_age_days', 'range_mode', 'test_min', 'test_max', 'heater_mode', 'manual_heater'}
+    allowed_settings = {'chick_age_days', 'range_mode', 'test_min', 'test_max', 'heater_mode', 'manual_heater', 'pen_shape'}
     if set(data) - allowed_settings:
         raise ValueError('Unsupported settings field. Send readings to the telemetry API.')
     with LOCK:
         candidate = dict(state)
+        if 'pen_shape' in data:
+            if data['pen_shape'] not in ('circular', 'rectangular'):
+                raise ValueError('Invalid pen_shape. Must be circular or rectangular.')
+            candidate['pen_shape'] = data['pen_shape']
         if 'chick_age_days' in data:
             age = data['chick_age_days']
             if type(age) is not int or not 1 <= age <= 365:
@@ -494,6 +501,17 @@ def create_concentric_masks(np, h=480, w=640, r1_ratio=0.32, r2_ratio=0.68):
     return dist <= r1, (dist > r1) & (dist <= r2), dist > r2, (cx, cy, r1, r2)
 
 
+def create_rectangular_masks(np, h=480, w=640, r1_ratio=0.35, r2_ratio=0.75):
+    cx, cy = w // 2, h // 2
+    w1, h1 = int(w * r1_ratio), int(h * r1_ratio)
+    w2, h2 = int(w * r2_ratio), int(h * r2_ratio)
+    y_grid, x_grid = np.ogrid[:h, :w]
+    in_center = (abs(x_grid - cx) <= w1 // 2) & (abs(y_grid - cy) <= h1 // 2)
+    in_mid = (abs(x_grid - cx) <= w2 // 2) & (abs(y_grid - cy) <= h2 // 2) & ~in_center
+    in_outer = ~in_center & ~in_mid
+    return in_center, in_mid, in_outer, (cx, cy, w1 // 2, w2 // 2)
+
+
 def udp_discovery_worker():
     """Listen for zero-config ESP32 UDP telemetry broadcasts on port 5005."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -557,17 +575,22 @@ def cv_stream_worker():
     import numpy as np
 
     publish_frame(make_status_frame(cv2, np, 'Waiting for ESP32 Camera Stream...', 'Discovering ESP32 on 2.4 GHz Wi-Fi...'))
-    mask_heat, mask_mid, mask_outer, (cx, cy, r1, r2) = create_concentric_masks(np)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     was_esp_connected = False
 
     while True:
         with LOCK:
             desired_url = state.get('stream_url')
+            pen_shape = state.get('pen_shape', 'circular')
         if not desired_url:
             publish_frame(make_status_frame(cv2, np, 'Waiting for ESP32 Camera Stream...', 'Discovering ESP32 on 2.4 GHz Wi-Fi...'))
             sleep(1.0)
             continue
+
+        if pen_shape == 'rectangular':
+            mask_heat, mask_mid, mask_outer, (cx, cy, r1, r2) = create_rectangular_masks(np)
+        else:
+            mask_heat, mask_mid, mask_outer, (cx, cy, r1, r2) = create_concentric_masks(np)
 
         fgbg = cv2.createBackgroundSubtractorMOG2(history=300, varThreshold=25, detectShadows=False)
         prev_gray = None
@@ -580,7 +603,7 @@ def cv_stream_worker():
         try:
             for frame in iter_mjpeg_frames(desired_url, cv2, np):
                 with LOCK:
-                    if state.get('stream_url') != desired_url:
+                    if state.get('stream_url') != desired_url or state.get('pen_shape', 'circular') != pen_shape:
                         break
                 was_esp_connected = True
                 now = monotonic()
@@ -589,6 +612,9 @@ def cv_stream_worker():
 
                 proc_frame = cv2.resize(frame, (640, 480))
                 gray = cv2.cvtColor(proc_frame, cv2.COLOR_BGR2GRAY)
+                mean_brightness = float(np.mean(gray))
+                is_lights_out = mean_brightness < 22.0
+                light_status = 'LIGHTS_OUT' if is_lights_out else 'NORMAL'
 
                 is_flash = False
                 if prev_gray is not None:
@@ -653,6 +679,9 @@ def cv_stream_worker():
                     current_status, status_color = 'NORMAL', (0, 255, 0)
 
                 if now - last_post >= 1.0:
+                    with LOCK:
+                        state['light_status'] = light_status
+                        state['light_brightness'] = round(mean_brightness, 1)
                     try:
                         ingest_telemetry_dict({
                             'activity_score': smoothed_score,
@@ -671,17 +700,30 @@ def cv_stream_worker():
                         pass
                     last_post = now
 
-                cv2.circle(proc_frame, (cx, cy), r1, (0, 165, 255), 2)
-                cv2.circle(proc_frame, (cx, cy), r2, (100, 255, 100), 1)
+                if pen_shape == 'rectangular':
+                    cv2.rectangle(proc_frame, (cx - r1, cy - r1), (cx + r1, cy + r1), (0, 165, 255), 2)
+                    cv2.rectangle(proc_frame, (cx - r2, cy - r2), (cx + r2, cy + r2), (100, 255, 100), 1)
+                else:
+                    cv2.circle(proc_frame, (cx, cy), r1, (0, 165, 255), 2)
+                    cv2.circle(proc_frame, (cx, cy), r2, (100, 255, 100), 1)
+
                 overlay = proc_frame.copy()
-                cv2.rectangle(overlay, (10, 10), (490, 112), (15, 20, 15), -1)
+                cv2.rectangle(overlay, (10, 10), (490, 120), (15, 20, 15), -1)
                 cv2.addWeighted(overlay, 0.70, proc_frame, 0.30, 0, proc_frame)
-                cv2.putText(proc_frame, f'Motion: {smoothed_score:.3f} ({current_status})', (20, 38),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.56, status_color, 2, cv2.LINE_AA)
-                cv2.putText(proc_frame, f'Spatial: {distribution_status}', (20, 66),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.56, dist_color, 2, cv2.LINE_AA)
+                cv2.putText(proc_frame, f'Motion: {smoothed_score:.3f} ({current_status})', (20, 36),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.54, status_color, 2, cv2.LINE_AA)
+                cv2.putText(proc_frame, f'Spatial: {distribution_status} [{pen_shape}]', (20, 62),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.54, dist_color, 2, cv2.LINE_AA)
+                light_color = (0, 0, 255) if is_lights_out else (120, 230, 140)
+                cv2.putText(proc_frame, f'Light: {light_status} (L: {int(mean_brightness)})', (20, 88),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.50, light_color, 1, cv2.LINE_AA)
                 cv2.putText(proc_frame, f'Heat: {int(heat_ratio*100)}% | Mid: {int(mid_ratio*100)}% | Wall: {int(outer_ratio*100)}%',
-                            (20, 94), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (220, 220, 220), 1, cv2.LINE_AA)
+                            (20, 112), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (220, 220, 220), 1, cv2.LINE_AA)
+
+                if is_lights_out:
+                    cv2.rectangle(proc_frame, (10, 200), (630, 280), (0, 0, 180), -1)
+                    cv2.putText(proc_frame, 'CRITICAL: LIGHTS OUT (RISK OF FLOCK SMOTHERING)', (24, 248),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
 
                 ok, encoded = cv2.imencode('.jpg', proc_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
                 if ok:
