@@ -283,20 +283,14 @@
             <h1>PoultryGuard V1</h1>
             <p class="muted">Autonomous Smart Brooder System · Team Ebenezer</p>
         </div>
-        <span id="system-badge" class="badge">Connecting…</span>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <button id="push-btn" type="button" style="padding:6px 14px;font-size:12px;border-radius:20px;cursor:pointer;background:#18733c;border:1px solid #145e31;color:white;font-weight:600;" onclick="enablePushNotifications()">📲 Phone Alerts: Enable</button>
+            <button id="alarm-toggle-btn" type="button" style="padding:6px 14px;font-size:12px;border-radius:20px;cursor:pointer;background:#eef4f0;border:1px solid #c7d4cb;color:#1c3624;font-weight:600;" onclick="toggleAudioAlarm()">🔔 Night Alarm: OFF</button>
+            <span id="system-badge" class="badge">Connecting…</span>
+        </div>
     </header>
 
-    <p id="connection" role="status" class="muted" style="margin-bottom:10px;">Connecting to dashboard server…</p>
-
-    <div id="hardware-bar" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
-        <span id="hw-temp-badge" class="badge">Temp Sensor (DS18B20): Waiting…</span>
-        <span id="hw-cam-badge" class="badge">ESP32 Camera: Waiting…</span>
-        <span id="hw-light-badge" class="badge">💡 Light: Waiting…</span>
-        <button id="alarm-toggle-btn" type="button" style="padding:4px 12px;font-size:12px;border-radius:20px;cursor:pointer;background:#eef4f0;border:1px solid #c7d4cb;color:#1c3624;font-weight:600;" onclick="toggleAudioAlarm()">🔔 Night Alarm: OFF</button>
-        <button id="push-btn" type="button" style="padding:4px 12px;font-size:12px;border-radius:20px;cursor:pointer;background:#18733c;border:1px solid #145e31;color:white;font-weight:600;" onclick="enablePushNotifications()">📲 Phone Push: Enable</button>
-        <button id="test-push-btn" type="button" style="padding:4px 12px;font-size:12px;border-radius:20px;cursor:pointer;background:#eef4f0;border:1px solid #c7d4cb;color:#1c3624;font-weight:600;display:none;" onclick="sendTestPush()">⚡ Test Alert</button>
-        <a href="/assessment" style="padding:4px 12px;font-size:12px;border-radius:20px;background:#eef4f0;border:1px solid #c7d4cb;text-decoration:none;font-weight:600;color:#1c3624;">📋 Field Assessment Form</a>
-    </div>
+    <p id="connection" role="status" style="display:none;"></p>
 
     <!-- Push Notification Callout Banner -->
     <div id="push-prompt-banner" style="background:#ecfdf5;border:1.5px solid #a7f3d0;color:#065f46;padding:12px 16px;border-radius:12px;margin-bottom:14px;display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
@@ -403,8 +397,14 @@
 
     <!-- Collapsible Advanced Settings (Keeps default UI 100% clean out-of-the-box) -->
     <details id="settings-drawer" class="settings-drawer">
-        <summary>⚙️ Brooder Configuration &amp; Manual Overrides (Optional)</summary>
+        <summary>⚙️ Brooder Configuration &amp; Hardware Diagnostics (Optional)</summary>
         <div class="settings-content">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid #eef2ef;">
+                <span class="muted" style="font-weight:600;font-size:12px;">Diagnostics:</span>
+                <span id="hw-temp-badge" class="badge">Temp Sensor (DS18B20): Waiting…</span>
+                <span id="hw-cam-badge" class="badge">ESP32 Camera: Waiting…</span>
+            </div>
+
             <form id="settings-form" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px;">
                 <label>Chick age (days) <input id="age" type="number" min="1" max="365" value="3" required></label>
                 <label>Range mode 
@@ -455,9 +455,9 @@
         </div>
     </details>
 
-    <footer class="muted" style="margin-top:24px;text-align:center;">
-        Team Ebenezer · BUILD NIGERIA 2026 · Intisor &amp; Oluwatunmise<br>
-        Telemetries update every 2 seconds. In-memory circular history buffer.
+    <footer class="muted" style="margin-top:24px;text-align:center;font-size:12px;">
+        PoultryGuard V1 · Team Ebenezer · BUILD NIGERIA 2026<br>
+        <a href="/assessment" style="color:#5a6e61;text-decoration:underline;">Farmer Field Assessment Form</a> · Telemetries update automatically.
     </footer>
 </main>
 
@@ -762,19 +762,21 @@ function show(data) {
     setHardwareBadge(el('hw-temp-badge'), 'Temp Sensor (DS18B20)', data.temp_sensor_connected);
     setHardwareBadge(el('hw-cam-badge'), 'ESP32 Camera', data.camera_connected);
     
-    // Light badge
+    // Light badge (if present)
     const lightBadge = el('hw-light-badge');
-    if (data.light_status === 'LIGHTS_OUT') {
-        lightBadge.textContent = '💡 LIGHTS OUT (Critical Risk)';
-        lightBadge.style.background = '#fee2e2';
-        lightBadge.style.color = '#991b1b';
-        lightBadge.style.borderColor = '#fecaca';
-    } else {
-        const lxText = data.light_brightness !== null && data.light_brightness !== undefined ? ` (${Math.round(data.light_brightness)} lx)` : '';
-        lightBadge.textContent = '💡 Light: Normal' + lxText;
-        lightBadge.style.background = '#d1fae5';
-        lightBadge.style.color = '#065f46';
-        lightBadge.style.borderColor = '#a7f3d0';
+    if (lightBadge) {
+        if (data.light_status === 'LIGHTS_OUT') {
+            lightBadge.textContent = '💡 LIGHTS OUT (Critical Risk)';
+            lightBadge.style.background = '#fee2e2';
+            lightBadge.style.color = '#991b1b';
+            lightBadge.style.borderColor = '#fecaca';
+        } else {
+            const lxText = data.light_brightness !== null && data.light_brightness !== undefined ? ` (${Math.round(data.light_brightness)} lx)` : '';
+            lightBadge.textContent = '💡 Light: Normal' + lxText;
+            lightBadge.style.background = '#d1fae5';
+            lightBadge.style.color = '#065f46';
+            lightBadge.style.borderColor = '#a7f3d0';
+        }
     }
 
     // Always default to unified integrated /api/stream out of the box
