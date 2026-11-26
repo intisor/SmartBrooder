@@ -10,13 +10,20 @@ from threading import Condition, RLock, Thread
 from time import monotonic, sleep
 from urllib.request import urlopen
 from flask import Flask, Response, jsonify, render_template, request, send_from_directory
+from flask_sock import Sock
 from py_vapid import Vapid
 from cryptography.hazmat.primitives import serialization
 from pywebpush import webpush, WebPushException
 
 app = Flask(__name__)
+sock = Sock(app)
 LOCK = RLock()
 FRAME_CONDITION = Condition()
+WS_FRAME_LOCK = Condition()
+ws_latest_frame = None
+ws_connected = False
+ws_last_received = 0.0
+DEVICE_TOKEN = os.environ.get('POULTRYGUARD_DEVICE_TOKEN', 'poultryguard-token-2026')
 latest_jpeg = None
 stream_worker_active = False
 UDP_PORT = 5005
@@ -400,8 +407,8 @@ def receive(data, temperature_only=False):
         if key in {'temperature', 'temperature_c'}:
             updates['temperature'] = number(value, key, -55, 125)
         elif key == 'stream_url':
-            if not isinstance(value, str) or not value.startswith(('http://', 'https://')):
-                raise ValueError('stream_url must be a valid http or https URL.')
+            if not isinstance(value, str) or not value.startswith(('http://', 'https://', 'ws://', 'wss://')):
+                raise ValueError('stream_url must be a valid http, https, ws, or wss URL.')
             updates['stream_url'] = value
         elif key in {'activity_score', 'huddling_ratio', 'asymmetry_index'}:
             updates[key] = number(value, key, 0, 1)
@@ -513,8 +520,8 @@ def apply_device_status(data):
     stream_url = None
     has_stream_url = 'stream_url' in data and data['stream_url'] is not None
     if has_stream_url:
-        if not isinstance(data['stream_url'], str) or not data['stream_url'].startswith(('http://', 'https://')):
-            raise ValueError('stream_url must be a valid http or https URL.')
+        if not isinstance(data['stream_url'], str) or not data['stream_url'].startswith(('http://', 'https://', 'ws://', 'wss://')):
+            raise ValueError('stream_url must be a valid http, https, ws, or wss URL.')
         stream_url = data['stream_url']
 
     temp_val = None
@@ -717,12 +724,30 @@ def iter_mjpeg_frames(url, cv2, np, timeout=5.0):
                     break
 
 
+def iter_ws_frames(cv2, np):
+    """Yield latest decoded frames from active WebSocket client without buffering lag."""
+    global ws_latest_frame
+    last_processed = None
+    while True:
+        with WS_FRAME_LOCK:
+            if not ws_connected or (monotonic() - ws_last_received > 5.0):
+                break
+            if ws_latest_frame is None or ws_latest_frame is last_processed:
+                WS_FRAME_LOCK.wait(timeout=0.25)
+                continue
+            raw = ws_latest_frame
+            last_processed = raw
+        frame = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if frame is not None:
+            yield frame
+
+
 def cv_stream_worker():
     """Ingest ESP32 camera stream exclusively, run concentric zone CV, and publish annotated MJPEG."""
     import cv2
     import numpy as np
 
-    publish_frame(make_status_frame(cv2, np, 'Waiting for ESP32 Camera Stream...', 'Discovering ESP32 on 2.4 GHz Wi-Fi...'))
+    publish_frame(make_status_frame(cv2, np, 'Waiting for ESP32 Camera Stream...', 'Awaiting WebSocket push or Wi-Fi discovery...'))
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     was_esp_connected = False
 
@@ -730,8 +755,13 @@ def cv_stream_worker():
         with LOCK:
             desired_url = state.get('stream_url')
             pen_shape = state.get('pen_shape', 'circular')
-        if not desired_url:
-            publish_frame(make_status_frame(cv2, np, 'Waiting for ESP32 Camera Stream...', 'Discovering ESP32 on 2.4 GHz Wi-Fi...'))
+
+        is_ws = False
+        with WS_FRAME_LOCK:
+            is_ws = ws_connected and (monotonic() - ws_last_received < 5.0)
+
+        if not is_ws and not desired_url:
+            publish_frame(make_status_frame(cv2, np, 'Waiting for ESP32 Camera Stream...', 'Awaiting WebSocket push or Wi-Fi discovery...'))
             sleep(1.0)
             continue
 
@@ -748,11 +778,20 @@ def cv_stream_worker():
         last_loop = monotonic()
         last_post = 0.0
 
+        stream_gen = iter_ws_frames(cv2, np) if is_ws else iter_mjpeg_frames(desired_url, cv2, np)
+        stream_desc = 'WebSocket Push (wss://poultry.intitech.dev/ws/esp32)' if is_ws else desired_url
+
         try:
-            for frame in iter_mjpeg_frames(desired_url, cv2, np):
+            for frame in stream_gen:
                 with LOCK:
-                    if state.get('stream_url') != desired_url or state.get('pen_shape', 'circular') != pen_shape:
+                    if state.get('pen_shape', 'circular') != pen_shape:
                         break
+                    if not is_ws and state.get('stream_url') != desired_url:
+                        break
+                if not is_ws:
+                    with WS_FRAME_LOCK:
+                        if ws_connected and (monotonic() - ws_last_received < 2.0):
+                            break
                 was_esp_connected = True
                 now = monotonic()
                 dt = max(1e-4, now - last_loop)
@@ -886,13 +925,61 @@ def cv_stream_worker():
         except Exception:
             pass
 
-        publish_frame(make_status_frame(cv2, np, 'Connecting to ESP32 Camera...', desired_url))
+        publish_frame(make_status_frame(cv2, np, 'Connecting to ESP32 Camera...', stream_desc))
         if was_esp_connected:
             try:
                 ingest_telemetry_dict({'activity_status': 'CAMERA_OFFLINE', 'source': 'cv'})
             except Exception:
                 pass
         sleep(1.5)
+
+
+@sock.route('/ws/esp32')
+def esp32_ws(ws):
+    """Receive bidirectional or outbound push streams from remote ESP32."""
+    global ws_latest_frame, ws_connected, ws_last_received
+    token = request.args.get('token')
+    if token and token != DEVICE_TOKEN:
+        ws.close(1008, 'Unauthorized')
+        return
+
+    with LOCK:
+        state['vision_source'] = 'websocket'
+        state['stream_url'] = 'wss://poultry.intitech.dev/ws/esp32'
+    with WS_FRAME_LOCK:
+        ws_connected = True
+        ws_last_received = monotonic()
+        WS_FRAME_LOCK.notify_all()
+
+    try:
+        while True:
+            data = ws.receive()
+            if data is None:
+                break
+            now = monotonic()
+            ws_last_received = now
+            if isinstance(data, (bytes, bytearray)):
+                with WS_FRAME_LOCK:
+                    ws_latest_frame = bytes(data)
+                    WS_FRAME_LOCK.notify_all()
+            elif isinstance(data, str):
+                try:
+                    payload = json.loads(data)
+                    if isinstance(payload, dict):
+                        if 'temp_sensor_connected' in payload or 'camera_connected' in payload:
+                            with app.test_request_context('/api/device-status', method='POST', json=payload):
+                                apply_device_status(payload)
+                        else:
+                            ingest_telemetry_dict(payload)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    finally:
+        with WS_FRAME_LOCK:
+            ws_connected = False
+            ws_latest_frame = None
+            WS_FRAME_LOCK.notify_all()
 
 
 @app.get('/api/stream')

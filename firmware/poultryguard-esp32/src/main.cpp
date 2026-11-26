@@ -3,22 +3,35 @@
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <HTTPClient.h>
+#include <WebSocketsClient.h>
 
 // Camera definitions and pin mappings
 #include "board_config.h"
 
 // ===========================================================================
-// Configuration: Wi-Fi Credentials & Flask Dashboard Target
+// Configuration: Wi-Fi Credentials & Cloud WebSocket Target
 // ===========================================================================
 const char *ssid = "inti";
 const char *password = "intisor5";
-const char *dashboard_url = "http://10.52.132.53:5000/api/temperature";
-const char *device_status_url = "http://10.52.132.53:5000/api/device-status";
+
+// Cloudflare Tunnel WebSocket target (works from anywhere on the internet)
+const char *ws_host = "poultry.intitech.dev";
+const uint16_t ws_port = 443;
+const char *ws_path = "/ws/esp32?token=poultryguard-token-2026";
+
 const uint16_t udp_port = 5005;
 
 WiFiUDP udp;
+WebSocketsClient webSocket;
+bool wsConnected = false;
 bool cameraReady = false;
 bool cameraServerStarted = false;
+
+// Shared thread-safe temperature state between Core 0 and Core 1
+SemaphoreHandle_t tempMutex = NULL;
+volatile float sharedTempC = 0.0f;
+volatile bool sharedTempConnected = false;
+TaskHandle_t tempTaskHandle = NULL;
 
 // ===========================================================================
 // DS18B20 1-Wire Pin Assignment: GPIO 2
@@ -99,7 +112,7 @@ bool readTempOnCurrentPin(float &outTempC) {
     if (!dsReset()) return false;
     dsWriteByte(0xCC); // Skip ROM
     dsWriteByte(0x44); // Convert temperature
-    delay(750);        // 12-bit conversion delay
+    delay(750);        // 12-bit conversion delay (runs on Core 0 background task)
 
     if (!dsReset()) return false;
     dsWriteByte(0xCC); // Skip ROM
@@ -143,6 +156,50 @@ bool readTemp(float &outTempC) {
 }
 
 // ---------------------------------------------------------------------------
+// Core 0 Background Task: Dedicated DS18B20 Telemetry Reader
+// Runs independently without ever blocking camera frame capture on Core 1
+// ---------------------------------------------------------------------------
+void tempSensorTask(void *pvParameters) {
+    Serial.println("[FreeRTOS] DS18B20 sensor task running on Core 0");
+    for (;;) {
+        float t = 0.0f;
+        bool ok = readTemp(t);
+        if (tempMutex != NULL && xSemaphoreTake(tempMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+            sharedTempConnected = ok;
+            if (ok) {
+                sharedTempC = t;
+            }
+            xSemaphoreGive(tempMutex);
+        }
+        vTaskDelay(pdMS_TO_TICKS(1500)); // Sample every ~2.2s (including 750ms conversion)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket Event Callback
+// ---------------------------------------------------------------------------
+void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
+    switch (type) {
+        case WStype_DISCONNECTED:
+            wsConnected = false;
+            Serial.println("[WS] Disconnected from PoultryGuard Cloud. Auto-reconnecting...");
+            break;
+        case WStype_CONNECTED:
+            wsConnected = true;
+            Serial.printf("[WS] CONNECTED to wss://%s:%u%s\n", ws_host, ws_port, ws_path);
+            break;
+        case WStype_TEXT:
+            Serial.printf("[WS] Server message: %s\n", payload);
+            break;
+        case WStype_ERROR:
+            Serial.printf("[WS] Error: %s\n", payload);
+            break;
+        default:
+            break;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Hardware Initialization
 // ---------------------------------------------------------------------------
 void setup() {
@@ -150,9 +207,13 @@ void setup() {
     Serial.setDebugOutput(true);
     Serial.println("\n=============================================");
     Serial.println(" PoultryGuard PlatformIO ESP32-S3 Unified Node");
+    Serial.println(" WebSocket Push to Cloudflare Tunnel (5 FPS)");
     Serial.println("=============================================");
 
     initBusPin(DS_PIN);
+
+    // Initialize FreeRTOS mutex for thread-safe temperature sharing
+    tempMutex = xSemaphoreCreateMutex();
 
     camera_config_t config;
     config.ledc_channel = LEDC_CHANNEL_0;
@@ -174,16 +235,16 @@ void setup() {
     config.pin_pwdn = PWDN_GPIO_NUM;
     config.pin_reset = RESET_GPIO_NUM;
     config.xclk_freq_hz = 20000000;
-    config.frame_size = FRAMESIZE_QVGA;     // 320x240 for ultra-low latency and instant motion reflection
+    config.frame_size = FRAMESIZE_QVGA;     // 320x240 for ultra-low latency & cellular efficiency
     config.pixel_format = PIXFORMAT_JPEG;  // for streaming
     config.grab_mode = CAMERA_GRAB_LATEST; // Always fetch the newest frame (eliminates buffer lag)
     config.fb_location = CAMERA_FB_IN_PSRAM;
-    config.jpeg_quality = 12;
+    config.jpeg_quality = 14;
     config.fb_count = 2;
 
     if (config.pixel_format == PIXFORMAT_JPEG) {
         if (psramFound()) {
-            config.jpeg_quality = 12;
+            config.jpeg_quality = 14;
             config.fb_count = 2;
             config.grab_mode = CAMERA_GRAB_LATEST;
         } else {
@@ -199,7 +260,7 @@ void setup() {
     pinMode(14, INPUT_PULLUP);
 #endif
 
-    // Camera initialization (do not halt on failure so DS18B20 & status reporting still run)
+    // Camera initialization
     esp_err_t err = esp_camera_init(&config);
     if (err != ESP_OK) {
         Serial.printf("[WARN] Camera init failed (0x%x). Continuing without camera...\n", err);
@@ -223,6 +284,17 @@ void setup() {
         }
     }
 
+    // Launch DS18B20 task on Core 0 so 1-Wire timings never stall Core 1 video loop
+    xTaskCreatePinnedToCore(
+        tempSensorTask,
+        "tempTask",
+        4096,
+        NULL,
+        1,
+        &tempTaskHandle,
+        0 // Pin to Core 0
+    );
+
     WiFi.begin(ssid, password);
     WiFi.setSleep(false);
 
@@ -235,75 +307,101 @@ void setup() {
     }
 
     if (WiFi.status() == WL_CONNECTED) {
-        Serial.println("\nWiFi connected!");
+        Serial.println("\nWiFi connected! IP: " + WiFi.localIP().toString());
         if (cameraReady && !cameraServerStarted) {
             startCameraServer();
             cameraServerStarted = true;
-            Serial.print("Camera Stream Ready: http://");
-            Serial.print(WiFi.localIP());
-            Serial.println(":81/stream");
+            Serial.printf("Local Camera Stream Ready: http://%s:81/stream\n", WiFi.localIP().toString().c_str());
         }
+
+        // Configure Outbound WebSocket over SSL (Port 443 via Cloudflare Tunnel)
+        webSocket.beginSSL(ws_host, ws_port, ws_path);
+        webSocket.onEvent(webSocketEvent);
+        webSocket.setReconnectInterval(2500);
+        webSocket.enableHeartbeat(15000, 3000, 2);
     } else {
-        Serial.println("\n[WARN] WiFi 'inti' not found on 2.4GHz! Switch phone hotspot from 5GHz to 2.4GHz band.");
+        Serial.println("\n[WARN] WiFi 'inti' not found on 2.4GHz! Switch hotspot to 2.4GHz.");
     }
-    Serial.println("Starting hardware connection check & DS18B20 loop on GPIO 2...\n");
 }
 
 // ---------------------------------------------------------------------------
-// Telemetry Loop: Checks DS18B20 + Camera connectivity and pushes to Flask
+// Core 1 Main Loop: Services WebSocket & Streams Frames at 5 FPS
 // ---------------------------------------------------------------------------
+unsigned long lastFrameTime = 0;
+unsigned long lastTelemetryTime = 0;
+const unsigned long FRAME_INTERVAL_MS = 200; // 5 FPS (1000ms / 5 = 200ms)
+
 void loop() {
-    if (WiFi.status() == WL_CONNECTED && cameraReady && !cameraServerStarted) {
-        Serial.println("\nWiFi connected!");
+    webSocket.loop();
+
+    unsigned long now = millis();
+
+    // Reconnect Wi-Fi if dropped
+    if (WiFi.status() != WL_CONNECTED) {
+        if (now - lastTelemetryTime >= 3000) {
+            lastTelemetryTime = now;
+            Serial.println("[WiFi] Reconnecting...");
+            WiFi.reconnect();
+        }
+        return;
+    }
+
+    // Start local camera server once Wi-Fi connects if not already started
+    if (cameraReady && !cameraServerStarted) {
         startCameraServer();
         cameraServerStarted = true;
-        Serial.print("Camera Stream Ready: http://");
-        Serial.print(WiFi.localIP());
-        Serial.println(":81/stream");
+        Serial.printf("Local Camera Stream Ready: http://%s:81/stream\n", WiFi.localIP().toString().c_str());
     }
 
-    float tempC = 0.0f;
-    bool tempConnected = readTemp(tempC);
-    bool camConnected = cameraReady && cameraServerStarted;
-
-    Serial.printf("[HW] Temp Sensor: %s | Camera: %s",
-                  tempConnected ? "CONNECTED" : "DISCONNECTED",
-                  camConnected ? "CONNECTED" : "DISCONNECTED");
-    if (tempConnected) {
-        Serial.printf(" | Temp=%.2f C (GPIO %d)", tempC, dsPin);
+    // 1. Frame Streaming @ 5 FPS (~200ms) over WebSocket
+    if (cameraReady && wsConnected && (now - lastFrameTime >= FRAME_INTERVAL_MS)) {
+        lastFrameTime = now;
+        camera_fb_t *fb = esp_camera_fb_get();
+        if (fb) {
+            webSocket.sendBIN((const uint8_t*)fb->buf, fb->len);
+            esp_camera_fb_return(fb);
+        }
     }
 
-    String payload = String("{\"temp_sensor_connected\":") + (tempConnected ? "true" : "false")
-                   + ",\"camera_connected\":" + (camConnected ? "true" : "false")
-                   + ",\"source\":\"sensor\"";
-    if (tempConnected) {
-        payload += ",\"temperature_c\":" + String(tempC, 2);
-    }
-    if (camConnected && WiFi.status() == WL_CONNECTED) {
-        payload += ",\"stream_url\":\"http://" + WiFi.localIP().toString() + ":81/stream\"";
-    }
-    payload += "}";
+    // 2. Telemetry Dispatch @ 2-second interval
+    if (now - lastTelemetryTime >= 2000) {
+        lastTelemetryTime = now;
 
-    if (WiFi.status() == WL_CONNECTED) {
+        float tempC = 0.0f;
+        bool tempConnected = false;
+        if (tempMutex != NULL && xSemaphoreTake(tempMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+            tempConnected = sharedTempConnected;
+            tempC = sharedTempC;
+            xSemaphoreGive(tempMutex);
+        }
+        bool camConnected = cameraReady;
+
+        Serial.printf("[HW] Temp: %s (%.2f C) | Cam: %s | WS: %s\n",
+                      tempConnected ? "OK" : "DISC", tempC,
+                      camConnected ? "OK" : "ERR",
+                      wsConnected ? "CONNECTED" : "DISC");
+
+        String payload = String("{\"temp_sensor_connected\":") + (tempConnected ? "true" : "false")
+                       + ",\"camera_connected\":" + (camConnected ? "true" : "false")
+                       + ",\"source\":\"sensor\"";
+        if (tempConnected) {
+            payload += ",\"temperature_c\":" + String(tempC, 2);
+        }
+        if (wsConnected) {
+            payload += ",\"stream_url\":\"wss://poultry.intitech.dev/ws/esp32\"";
+        } else {
+            payload += ",\"stream_url\":\"http://" + WiFi.localIP().toString() + ":81/stream\"";
+        }
+        payload += "}";
+
+        // Push JSON via WebSocket to server
+        if (wsConnected) {
+            webSocket.sendTXT(payload);
+        }
+
+        // Also broadcast over local UDP as zero-config backup
         udp.beginPacket(WiFi.broadcastIP(), udp_port);
         udp.print(payload);
         udp.endPacket();
-        Serial.printf(" | UDP -> %s:%u", WiFi.broadcastIP().toString().c_str(), udp_port);
-
-        WiFiClient client;
-        HTTPClient http;
-        if (http.begin(client, device_status_url)) {
-            http.setConnectTimeout(1500);
-            http.setTimeout(1500);
-            http.addHeader("Content-Type", "application/json");
-            int code = http.POST(payload);
-            Serial.printf(" | HTTP %d", code);
-            http.end();
-        }
-    } else {
-        Serial.print(" | WiFi disconnected (2.4GHz needed)");
     }
-    Serial.println();
-
-    delay(2000); // 2-second telemetry interval
 }

@@ -27,4 +27,5 @@ Thumbs.db
 tools/
 *.exe
 scratch_frames/
+data/*.json
 
