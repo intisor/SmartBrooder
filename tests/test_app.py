@@ -40,6 +40,13 @@ class Checks(unittest.TestCase):
  def test_history(self):
   for _ in range(65):self.post({'temperature':34})
   self.assertEqual(len(self.c.get('/api/history').json['history']),60)
+ def test_event_logs(self):
+  logs_res = self.c.get('/api/logs')
+  self.assertEqual(logs_res.status_code, 200)
+  self.assertIn('logs', logs_res.json)
+  self.assertTrue(len(logs_res.json['logs']) >= 1)
+  clear_res = self.c.post('/api/logs/clear')
+  self.assertEqual(clear_res.status_code, 200)
  def test_camera_offline_hides_metrics_and_keeps_temperature(self):
   self.post({'temperature':34.5,'activity_status':'NORMAL',
              'distribution_status':'HEAT_ZONE_HUDDLING',

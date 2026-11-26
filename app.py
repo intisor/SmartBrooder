@@ -88,6 +88,10 @@ def trigger_web_push(title, body, tag='poultryguard-alert', force=False):
 
     def _worker():
         subs = load_push_subscriptions()
+        try:
+            log_event('PUSH', f'{title}', body)
+        except Exception:
+            pass
         if not subs:
             return
         payload = json.dumps({
@@ -134,6 +138,21 @@ state = {'temperature': None,
 # Each vision field has its own clock: partial posts cannot refresh old metrics.
 clocks = {}
 history = deque(maxlen=60)
+event_log = deque(maxlen=100)
+
+
+def log_event(category, message, details=''):
+    entry = {
+        'time': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+        'category': category.upper(),
+        'message': message,
+        'details': details
+    }
+    with LOCK:
+        event_log.append(entry)
+
+
+log_event('SYSTEM', 'PoultryGuard system initialized. Awaiting ESP32 hardware streaming.')
 
 
 def utc_now():
@@ -274,7 +293,7 @@ def snapshot():
             alerts.append({'code': activity, 'message': messages[activity], 'severity': 'warning'})
     if not camera_offline and freshness('distribution_status') == 'fresh' and state['distribution_status'] != 'EVEN_DISTRIBUTION':
         alerts.append({'code': 'DISTRIBUTION_OBSERVATION', 'message': 'Unusual distribution reported. Inspect the flock; the cause is unconfirmed.', 'severity': 'warning'})
-    if state.get('light_status') == 'LIGHTS_OUT':
+    if not camera_offline and freshness('activity_status') == 'fresh' and state.get('light_status') == 'LIGHTS_OUT':
         alerts.append({'code': 'LIGHTING_OUTAGE', 'message': 'Brooder lighting failure detected. High risk of flock panic and corner trampling. Restore light immediately.', 'severity': 'danger'})
     field_freshness = {key: freshness(key) for key in VISION_FIELDS}
     if camera_offline:
@@ -552,6 +571,10 @@ def apply_device_status(data):
             state['temperature_received_at'] = now
             state['temperature_source'] = source
             clocks['temperature'] = tick
+        t_info = f"{temp_val:.1f}°C" if temp_val is not None else "N/A"
+        cam_info = 'Connected' if updates.get('camera_connected') else ('Disconnected' if updates.get('camera_connected') is False else 'Waiting')
+        temp_info = 'Connected' if updates.get('temp_sensor_connected') else ('Disconnected' if updates.get('temp_sensor_connected') is False else 'Waiting')
+        log_event('HARDWARE', f"DS18B20: {temp_info} ({t_info}) | Cam: {cam_info}")
         return snapshot()
 
 
@@ -612,6 +635,20 @@ def settings():
 def get_history():
     with LOCK:
         return jsonify(history=list(history))
+
+
+@app.get('/api/logs')
+def get_logs():
+    with LOCK:
+        return jsonify(logs=list(reversed(event_log)))
+
+
+@app.post('/api/logs/clear')
+def clear_logs():
+    with LOCK:
+        event_log.clear()
+        log_event('SYSTEM', 'Log history cleared by user.')
+        return jsonify(status='cleared', logs=list(event_log))
 
 
 def ingest_telemetry_dict(data):
@@ -792,7 +829,9 @@ def cv_stream_worker():
                     with WS_FRAME_LOCK:
                         if ws_connected and (monotonic() - ws_last_received < 2.0):
                             break
-                was_esp_connected = True
+                if not was_esp_connected:
+                    was_esp_connected = True
+                    log_event('CAMERA', f'Camera stream active ({stream_desc})')
                 now = monotonic()
                 dt = max(1e-4, now - last_loop)
                 last_loop = now
@@ -926,7 +965,12 @@ def cv_stream_worker():
             pass
 
         publish_frame(make_status_frame(cv2, np, 'Connecting to ESP32 Camera...', stream_desc))
+        with LOCK:
+            state['light_status'] = 'NORMAL'
+            state['light_brightness'] = None
         if was_esp_connected:
+            was_esp_connected = False
+            log_event('CAMERA', 'Camera stream disconnected / offline')
             try:
                 ingest_telemetry_dict({'activity_status': 'CAMERA_OFFLINE', 'source': 'cv'})
             except Exception:
@@ -940,8 +984,12 @@ def esp32_ws(ws):
     global ws_latest_frame, ws_connected, ws_last_received
     token = request.args.get('token')
     if token and token != DEVICE_TOKEN:
+        log_event('CONNECT', f'ESP32 rejected: Invalid token ({token}) from {request.remote_addr}')
         ws.close(1008, 'Unauthorized')
         return
+
+    client_ip = request.remote_addr or 'remote'
+    log_event('CONNECT', f'ESP32 connected via WebSocket push (from {client_ip})')
 
     with LOCK:
         state['vision_source'] = 'websocket'
@@ -976,6 +1024,7 @@ def esp32_ws(ws):
     except Exception:
         pass
     finally:
+        log_event('CONNECT', 'ESP32 WebSocket stream disconnected')
         with WS_FRAME_LOCK:
             ws_connected = False
             ws_latest_frame = None

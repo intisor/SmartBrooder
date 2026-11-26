@@ -380,6 +380,23 @@
         </div>
     </section>
 
+    <!-- Live Device Connection & Event Log Card -->
+    <section class="card" style="margin-top:20px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <div style="display:flex;align-items:center;gap:8px;">
+                <h3 style="margin:0;font-size:15px;color:#1c2d22;">📡 Live Connection &amp; System Event Log</h3>
+                <span id="log-count-badge" class="badge" style="background:#e0f2fe;color:#0369a1;border-color:#bae6fd;font-size:11px;">0 events</span>
+            </div>
+            <button id="clear-logs-btn" type="button" style="padding:4px 10px;font-size:11px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:4px;cursor:pointer;">Clear Log</button>
+        </div>
+        <div id="event-log-container" style="background:#090d0b;color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',Menlo,monospace;font-size:11.5px;padding:12px;border-radius:6px;max-height:190px;overflow-y:auto;border:1px solid #1e2922;">
+            <div style="color:#64748b;">Initializing event stream…</div>
+        </div>
+        <div class="muted" style="font-size:11px;margin-top:8px;">
+            Real-time feed of ESP32 WebSocket connects, disconnects, sensor telemetry, camera states, and push alerts.
+        </div>
+    </section>
+
     <!-- Collapsible Advanced Settings (Keeps default UI 100% clean out-of-the-box) -->
     <details id="settings-drawer" class="settings-drawer">
         <summary>⚙️ Brooder Configuration &amp; Hardware Diagnostics (Optional)</summary>
@@ -949,6 +966,78 @@ function maybeShowTabNotification(alerts) {
 
 poll();
 autoInitPushAndPermissions();
+
+// Live Event Log polling
+let lastLogSignature = '';
+async function fetchLogs() {
+    try {
+        const res = await fetch('/api/logs', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
+        if (!res.ok) return;
+        const data = await res.json();
+        const logs = data.logs || [];
+        const container = el('event-log-container');
+        const badge = el('log-count-badge');
+        if (badge) badge.textContent = logs.length + ' events';
+        if (!container) return;
+
+        const sig = logs.map(l => l.time + l.category + l.message).slice(0, 15).join('|');
+        if (sig === lastLogSignature) return;
+        lastLogSignature = sig;
+
+        container.replaceChildren();
+        if (logs.length === 0) {
+            const empty = document.createElement('div');
+            empty.style.color = '#64748b';
+            empty.textContent = 'No system events recorded yet.';
+            container.appendChild(empty);
+            return;
+        }
+
+        const catColors = {
+            CONNECT: '#38bdf8',
+            HARDWARE: '#c084fc',
+            CAMERA: '#34d399',
+            ALERT: '#f87171',
+            PUSH: '#fbbf24',
+            SYSTEM: '#94a3b8'
+        };
+
+        for (const item of logs.slice(0, 60)) {
+            const row = document.createElement('div');
+            row.style.cssText = 'padding:3px 0;border-bottom:1px solid rgba(255,255,255,0.06);line-height:1.4;';
+            const col = catColors[item.category] || '#94a3b8';
+            const timeStr = item.time ? item.time.split('T')[1].replace('Z','') : '';
+            
+            const timeSpan = document.createElement('span');
+            timeSpan.style.cssText = 'color:#64748b;margin-right:8px;font-size:10.5px;';
+            timeSpan.textContent = timeStr;
+
+            const catSpan = document.createElement('span');
+            catSpan.style.cssText = `color:${col};font-weight:700;margin-right:8px;font-size:10.5px;`;
+            catSpan.textContent = `[${item.category}]`;
+
+            const msgSpan = document.createElement('span');
+            msgSpan.style.color = '#e2e8f0';
+            msgSpan.textContent = item.message;
+
+            row.append(timeSpan, catSpan, msgSpan);
+            container.appendChild(row);
+        }
+    } catch (e) {
+        // silent on poll hiccup
+    }
+}
+
+el('clear-logs-btn').addEventListener('click', async () => {
+    try {
+        await fetch('/api/logs/clear', { method: 'POST' });
+        lastLogSignature = '';
+        fetchLogs();
+    } catch(e) {}
+});
+
+setInterval(fetchLogs, 2000);
+fetchLogs();
 
 </script>
 </body>
