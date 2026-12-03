@@ -34,7 +34,7 @@
 | :--- | :--- | :--- |
 | **DVP Camera Interface** | GPIO 4–13, 15–18 | Reserved for OV3660 / OV2640 sensor lines |
 | **OPI PSRAM** | GPIO 33–37 | **INTERNAL / DO NOT TOUCH** (8MB Octal SPI PSRAM) |
-| **DS18B20 Temp Sensor** | **GPIO 14** or **GPIO 21** | 3.3V logic level with 4.7kΩ pull-up resistor |
+| **DS18B20 Temp Sensor** | Firmware starts on GPIO 2 and scans GPIO 2, 14, 1, 21, 47 and 48 if needed | 3.3V logic level with 4.7kΩ pull-up resistor; confirm the detected pin in Serial Monitor |
 | **Status / Flash LED** | GPIO 48 / GPIO 2 | Board-dependent status / auxiliary illumination |
 
 ---
@@ -71,33 +71,58 @@
 
 ---
 
-## 5. How to Run the Subsystems Locally (Pre-Hardware Testbench)
+Before sharing this repository publicly, move the Wi-Fi credentials and local dashboard IP currently embedded in the ESP32 firmware into a private, ignored configuration header. Do not commit real network credentials.
 
-You can run the entire connected pipeline today on your laptop before the ESP32 arrives:
+## 5. How to Run PoultryGuard V1
 
-### 1. (Optional) Start Mock ESP32-CAM Streamer:
+The normal operating mode is **one integrated Flask process**. `app.py` starts the UDP hardware-discovery listener and the integrated OpenCV worker; do not start `poultryguard_cv.py` at the same time, because it is a separate legacy CV process that can post competing telemetry.
+
+### Install dependencies
+
+```powershell
+python -m pip install flask opencv-python numpy requests
+```
+
+### Start the optional mock camera (software testing only)
+
 ```powershell
 python mock_esp32_stream.py --port 81
 ```
-*Serves a synthetic or webcam MJPEG video stream on `http://127.0.0.1:81/stream` (the exact same route as the ESP32-CAM firmware).*
 
-### 2. Start the Web Dashboard:
+### Start the integrated dashboard and CV worker
+
 ```powershell
 python app.py
 ```
-*Open **http://127.0.0.1:5000** in your browser. Shows real-time updating temperature, flock activity, live stream preview, and active alerts.*
 
-### 3. Start the OpenCV Activity Engine:
+Open `http://127.0.0.1:5000`. The ESP32-S3 firmware broadcasts its camera stream URL through UDP discovery. For a local mock-stream test, first start `mock_esp32_stream.py`, then register that stream as the backend CV source (this marks the devices connected for the test only):
+
 ```powershell
-# Ingest from webcam (default):
-python poultryguard_cv.py
-
-# Ingest from Mock ESP32 stream:
-python poultryguard_cv.py --source http://127.0.0.1:81/stream
+$body = @{ temp_sensor_connected = $true; camera_connected = $true; stream_url = "http://127.0.0.1:81/stream" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:5000/api/device-status -ContentType "application/json" -Body $body
 ```
-*Processes motion, applies brooder lamp flash compensation and temporal hysteresis, and automatically dispatches live telemetry to the Flask dashboard via REST API.*
 
----
+The dashboard's Stream URL Override changes only the browser preview; it does not change the backend CV worker's input stream.
+
+### Verify current telemetry
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:5000/api/telemetry | ConvertTo-Json -Depth 6
+```
+
+Check that `temperature_freshness` and `vision_freshness` are both `fresh`, that the sources are `sensor` and `cv`, and that the camera connection is current. A loaded Flask video endpoint alone does not prove the ESP32 stream or CV telemetry is fresh. CV errors are printed in the Flask terminal with `[CV STREAM ERROR]` or `[CV TELEMETRY ERROR]`.
+
+### Temperature range note
+
+The application defaults to the existing provisional age-based bands for chicks aged 1–21 days. These values are inherited from the prototype and are **not validated husbandry guidance**; confirm appropriate setpoints with a poultry professional. The software test range is available only for bench testing. Ages above 21 days currently have no configured band.
+
+### Computer-vision limitation
+
+The current OpenCV pipeline estimates foreground motion and the proportion of detected motion in three image zones. It does not detect or count individual chicks, and the zone percentages are not true bird-occupancy measurements. Lighting changes, camera angle, bedding movement and other background changes can affect the estimates. Treat zone labels as observations for human inspection, not a diagnosis of huddling, drafts or heat stress.
+
+### Heater limitation
+
+The dashboard displays software-only heating recommendations. No physical heater relay or heater actuation is verified by this codebase. Do not interpret an ON/OFF recommendation as a physical heater switching.
 
 ## 6. Intisor's 6-Week Milestone Roadmap
 
@@ -108,7 +133,7 @@ Overall Progress: [====                ] 17% (Week 1 Complete)
 - [x] **Week 1 (Oct 26–Nov 1) — Preparation (100% COMPLETE)**  
   Arduino IDE & ESP32 core setup, Python/OpenCV ready, webcam test working, pinout confirmed, and firmware test-compiled.
 - [ ] **Week 2 (Nov 2–8) — Milestone 1: ESP32-S3 Live Wi-Fi Streaming**  
-  Board inspection, USB-C flashing with OPI PSRAM, Wi-Fi stream verification (`http://<ESP32_IP>:81/stream`), and GPIO 14/21 DS18B20 coordination.
+  Board inspection, USB-C flashing with OPI PSRAM, Wi-Fi stream verification (`http://<ESP32_IP>:81/stream`), and DS18B20 pin verification (firmware scan list: GPIO 2, 14, 1, 21, 47, 48).
 - [ ] **Week 3 (Nov 9–15) — OpenCV Flock Activity Engine**  
   Connect OpenCV to live ESP32 stream, implement background subtraction & temporal smoothing, detect sustained inactivity.
 - [ ] **Week 4 (Nov 16–22) — Milestone 2: System Integration & Demo Prep**  

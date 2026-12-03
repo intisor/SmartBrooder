@@ -1,0 +1,6 @@
+Flask>=3.0,<4.0
+flask-sock>=0.7
+numpy>=1.26
+opencv-python>=4.8
+pywebpush>=2.0
+requests>=2.31
