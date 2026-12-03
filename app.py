@@ -958,7 +958,7 @@ def cv_stream_worker():
                     cv2.putText(proc_frame, 'CRITICAL: LIGHTS OUT (RISK OF FLOCK SMOTHERING)', (24, 248),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
 
-                ok, encoded = cv2.imencode('.jpg', proc_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+                ok, encoded = cv2.imencode('.jpg', proc_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
                 if ok:
                     publish_frame(encoded.tobytes())
         except Exception:
@@ -1041,14 +1041,15 @@ def video_stream():
             if frame:
                 yield b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + frame + b'\r\n'
             return
+        last_sent = None
         while True:
             with FRAME_CONDITION:
-                if latest_jpeg is None:
+                if latest_jpeg is None or latest_jpeg is last_sent:
                     FRAME_CONDITION.wait(timeout=0.5)
                 frame = latest_jpeg
-            if frame:
+            if frame and frame is not last_sent:
+                last_sent = frame
                 yield b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + frame + b'\r\n'
-            sleep(0.065)
 
     return Response(generate(), mimetype='multipart/x-mixed-replace; boundary=frame')
 

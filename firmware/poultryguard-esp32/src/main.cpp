@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include "esp_camera.h"
 #include <WiFi.h>
+#include <WiFiMulti.h>
 #include <WiFiUdp.h>
 #include <HTTPClient.h>
 #include <WebSocketsClient.h>
@@ -21,6 +22,7 @@ const char *ws_path = "/ws/esp32?token=poultryguard-token-2026";
 
 const uint16_t udp_port = 5005;
 
+WiFiMulti wifiMulti;
 WiFiUDP udp;
 WebSocketsClient webSocket;
 bool wsConnected = false;
@@ -239,12 +241,12 @@ void setup() {
     config.pixel_format = PIXFORMAT_JPEG;  // for streaming
     config.grab_mode = CAMERA_GRAB_LATEST; // Always fetch the newest frame (eliminates buffer lag)
     config.fb_location = CAMERA_FB_IN_PSRAM;
-    config.jpeg_quality = 14;
+    config.jpeg_quality = 18;
     config.fb_count = 2;
 
     if (config.pixel_format == PIXFORMAT_JPEG) {
         if (psramFound()) {
-            config.jpeg_quality = 14;
+            config.jpeg_quality = 18;
             config.fb_count = 2;
             config.grab_mode = CAMERA_GRAB_LATEST;
         } else {
@@ -295,12 +297,14 @@ void setup() {
         0 // Pin to Core 0
     );
 
-    WiFi.begin(ssid, password);
+    WiFi.mode(WIFI_STA);
+    wifiMulti.addAP("inti", "intisor5");
+    wifiMulti.addAP("Oluwatunmise's A15", "Ademideeee");
     WiFi.setSleep(false);
 
     Serial.print("WiFi connecting");
     int attempts = 0;
-    while (WiFi.status() != WL_CONNECTED && attempts < 30) {
+    while (wifiMulti.run() != WL_CONNECTED && attempts < 30) {
         delay(500);
         Serial.print(".");
         attempts++;
@@ -329,7 +333,7 @@ void setup() {
 // ---------------------------------------------------------------------------
 unsigned long lastFrameTime = 0;
 unsigned long lastTelemetryTime = 0;
-const unsigned long FRAME_INTERVAL_MS = 200; // 5 FPS (1000ms / 5 = 200ms)
+const unsigned long FRAME_INTERVAL_MS = 85; // ~12 FPS for smooth low-latency streaming
 
 void loop() {
     webSocket.loop();
@@ -337,11 +341,10 @@ void loop() {
     unsigned long now = millis();
 
     // Reconnect Wi-Fi if dropped
-    if (WiFi.status() != WL_CONNECTED) {
+    if (wifiMulti.run() != WL_CONNECTED) {
         if (now - lastTelemetryTime >= 3000) {
             lastTelemetryTime = now;
             Serial.println("[WiFi] Reconnecting...");
-            WiFi.reconnect();
         }
         return;
     }
